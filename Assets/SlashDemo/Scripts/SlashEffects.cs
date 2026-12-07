@@ -654,7 +654,7 @@ namespace SlashDemo
                         if (wave.heavyOwner != null && wave.scarHeavyBonus > 0
                             && IsOnSwordScar(wave.heavyOwner, enemy.transform.position, enemy.Radius))
                             damage = Mathf.RoundToInt(damage * (1 + wave.scarHeavyBonus));
-                        bool landed = true;
+                        bool landed;
                         if (wave.attacker != null)
                         {
                             int health = enemy.Health;
@@ -670,7 +670,7 @@ namespace SlashDemo
                                 if (recovery > 0) wave.attacker.Heal(recovery);
                             }
                         }
-                        else enemy.TakeHit(damage, wave.direction, wave.settings.knockback, !wave.normalAttack);
+                        else landed = enemy.TryTakeHit(damage, wave.direction, wave.settings.knockback, !wave.normalAttack);
                         if (landed && wave.stunDuration > 0) enemy.Stun(wave.stunDuration);
                         if (landed && !wave.notified)
                         {
@@ -803,7 +803,7 @@ namespace SlashDemo
                 {
                     if (scar.owner != null)
                         damage = scar.owner.ScaleAlchemyDamage(damage, PlayerAttackKind.Heavy, scar.owner.TreasureMarkBonus(enemy));
-                    enemy.TakeHit(damage, scar.direction, 0, explosion, interrupt: explosion);
+                    enemy.TakeHit(damage, scar.direction, 0, explosion, interrupt: explosion, attacker: scar.owner);
                 }
             }
         }

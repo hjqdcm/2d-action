@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace SlashDemo
 {
-    enum AlchemyQuality { White, Blue, Purple, Orange }
+    enum AlchemyQuality { White, Blue, Purple, Orange, Red }
 
     readonly struct AlchemyEntry
     {
@@ -11,14 +11,17 @@ namespace SlashDemo
         public readonly string Name;
         public readonly string Effect;
         public readonly string IconResource;
+        public readonly string CodexDescription;
         public readonly int CombatDurationSeconds;
 
-        public AlchemyEntry(AlchemyQuality quality, string name, string effect, string iconResource, int combatDurationSeconds = 0)
+        public AlchemyEntry(AlchemyQuality quality, string name, string effect, string iconResource, int combatDurationSeconds = 0,
+            string codexSource = null)
         {
             Quality = quality;
             Name = name;
             Effect = combatDurationSeconds > 0 ? $"持续 {combatDurationSeconds} 秒战斗时间\n{effect}" : effect;
             IconResource = iconResource;
+            CodexDescription = codexSource == null ? Effect : $"{Effect}\n\n{codexSource}";
             CombatDurationSeconds = combatDurationSeconds;
         }
     }
@@ -27,7 +30,11 @@ namespace SlashDemo
     {
         static readonly Dictionary<AlchemyEntry, ((AlchemyStat Stat, float Amount)[] Stats, TreasureTrigger Trigger)> definitions
             = new Dictionary<AlchemyEntry, ((AlchemyStat, float)[], TreasureTrigger)>();
-        public static IReadOnlyList<AlchemyEntry> All { get; } = Array.AsReadOnly(new[]
+        internal static AlchemyEntry ThreeTailPendant { get; } = Treasure(AlchemyQuality.Red, "三尾留影佩",
+            $"初阶专属法宝。冲刺后在起点留下一道持续 2 秒的狐影。普攻或重击直接命中狐影 3.2 个场景单位内且无遮挡的敌人时，狐影延迟 0.2 秒朝该位置扑击，造成该次命中 50% 的基础伤害。扑出后冷却 {FoxPendant.Cooldown:0.#} 秒。",
+            TreasureTrigger.FoxAfterimage, $"首次击败{FoxDemon.DisplayName}后固定掉落。");
+
+        internal static IReadOnlyList<AlchemyEntry> RandomPool { get; } = Array.AsReadOnly(new[]
         {
             Treasure(AlchemyQuality.White, "磨剑石", "普攻伤害 +4%", (AlchemyStat.NormalDamage, .04f)),
             Treasure(AlchemyQuality.White, "铁胎坠", "重击伤害 +5%", (AlchemyStat.HeavyDamage, .05f)),
@@ -99,6 +106,8 @@ namespace SlashDemo
             Treasure(AlchemyQuality.Orange, "破虚宝鉴", "暴击率 +10%，暴击伤害 +25%", (AlchemyStat.CritChance, .10f), (AlchemyStat.CritDamage, .25f)),
         });
 
+        public static IReadOnlyList<AlchemyEntry> All { get; } = new List<AlchemyEntry>(RandomPool) { ThreeTailPendant }.AsReadOnly();
+
         public static ((AlchemyStat Stat, float Amount)[] Stats, TreasureTrigger Trigger) Definition(AlchemyEntry entry)
             => definitions[entry];
 
@@ -107,8 +116,12 @@ namespace SlashDemo
 
         static AlchemyEntry Treasure(AlchemyQuality quality, string name, string effect, TreasureTrigger trigger,
             params (AlchemyStat, float)[] stats)
+            => Treasure(quality, name, effect, trigger, null, stats);
+
+        static AlchemyEntry Treasure(AlchemyQuality quality, string name, string effect, TreasureTrigger trigger,
+            string codexSource, params (AlchemyStat, float)[] stats)
         {
-            var entry = new AlchemyEntry(quality, name, effect, "SlashDemo/Treasures/" + name);
+            var entry = new AlchemyEntry(quality, name, effect, "SlashDemo/Treasures/" + name, codexSource: codexSource);
             definitions.Add(entry, (stats, trigger));
             return entry;
         }

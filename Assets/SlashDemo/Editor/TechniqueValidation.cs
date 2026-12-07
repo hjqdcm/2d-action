@@ -692,7 +692,7 @@ namespace SlashDemo.Editor
             var portraits = (Dictionary<string, Texture2D>)typeof(SlashHUD)
                 .GetField("hudIcons", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(hud);
             string[] enemyPortraits = {
-                "RockBear-v1", "JadeSnake-v1", "MountainApe-v1", "Cultivators/BodyCultivator-v1",
+                "RockBear-v1", "JadeSnake-v1", "MountainApe-v1", "RedFoxElite-v1", "Cultivators/BodyCultivator-v1",
                 "Cultivators/SwordCultivator-v1", "Cultivators/SpellCultivator-v1", "Cultivators/TalismanCultivator-v1",
                 "Cultivators/BloodSaberCultivator-Front-v3", "Cultivators/SoulBellCultivator-Front-v1"
             };
@@ -701,7 +701,10 @@ namespace SlashDemo.Editor
                 yield return ClickCharacterPanel((alchemyOrigin + new Vector2(120, 121 + i * 52)) * scale);
                 Check((int)enemyIndex.GetValue(hud) == i && portraits.TryGetValue("SlashDemo/" + enemyPortraits[i], out var portrait)
                     && portrait != null, "the selected enemy displays its portrait: " + enemyPortraits[i]);
-                if (i == 7) Capture("Alchemy-EnemyCodex.png");
+                if (i == 3)
+                    Check(portraits.TryGetValue("SlashDemo/Treasures/三尾留影佩", out var reward) && reward != null,
+                        "the fox codex displays its first-clear reward icon");
+                if (i == 8) Capture("Alchemy-EnemyCodex.png");
             }
             yield return ClickCharacterPanel((alchemyOrigin + new Vector2(118, 44)) * scale);
             Check(arena.Codex.AlchemyPage == AlchemyCodexPage.Treasures && arena.Paused,

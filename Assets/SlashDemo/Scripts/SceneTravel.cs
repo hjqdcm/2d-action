@@ -100,7 +100,7 @@ namespace SlashDemo
             if (!arena.InputBlocked && arena.Player.IsAlive && (arena.Tuning == null || !arena.Tuning.IsOpen)
                 && arena.Resources.FortunePoints == 0 && !arena.Resources.FinalBattleEnteredOnExhaustion
                 && (Current == TravelDestination.Manor || (Portal != null && Current != TravelDestination.ScriptureLibrary
-                    && (Current != TravelDestination.Tribulation || TribulationCleared))))
+                    && Current != TravelDestination.FinalBattle && (Current != TravelDestination.Tribulation || TribulationCleared))))
             {
                 if (!EnterDestination(TravelDestination.FinalBattle))
                 {
@@ -234,7 +234,7 @@ namespace SlashDemo
         }
 
         internal bool TryRefreshShop() => IsShopOpen && arena.Player.IsAlive && !arena.Defeated
-            && OpenStall.TryRefresh(arena.Resources);
+            && OpenStall.TryRefresh(arena.Resources, arena.Player.Realm);
 
         internal void CloseShop()
         {
@@ -285,11 +285,23 @@ namespace SlashDemo
             Portal = TeleportFormation.Spawn(ActiveMap, defeated.transform.position);
             if (Current == TravelDestination.Wilderness && arena.Player.IsAlive && !arena.Defeated)
             {
-                lootChoices.Enqueue(AlchemyLoot.RollOptions(PillCatalog.All));
+                lootChoices.Enqueue(AlchemyLoot.RollOptions(PillCatalog.All, arena.Player.Realm));
                 var resources = arena.Resources;
                 LootSpiritStones = Mathf.Min(Random.Range(10, 31), int.MaxValue - resources.SpiritStones);
                 resources.TryChangeSpiritStones(LootSpiritStones);
                 PauseForModal();
+            }
+            if (Current == TravelDestination.HiddenCavern && !defeated.Alive
+                && defeated.TryGetComponent<FoxDemon>(out var fox) && fox.Life == FoxDemon.TotalLives)
+            {
+                var resources = arena.Resources;
+                resources.ThreeTailFoxDefeated = true;
+                if (arena.Player.IsAlive && !arena.Defeated && !IsLootChoiceOpen
+                    && !resources.Treasures.ContainsKey(TreasureCatalog.ThreeTailPendant))
+                {
+                    lootChoices.Enqueue(new[] { TreasureCatalog.ThreeTailPendant });
+                    PauseForModal();
+                }
             }
         }
 
@@ -298,7 +310,7 @@ namespace SlashDemo
             if (!lootChoices.TryPeek(out var options) || index < 0 || index >= options.Length
                 || !arena.Player.IsAlive || arena.Defeated) return false;
 
-            CollectAlchemy(options[index], isTreasure: Current == TravelDestination.AscensionPlatform);
+            CollectAlchemy(options[index], isTreasure: Current is TravelDestination.AscensionPlatform or TravelDestination.HiddenCavern);
             if (Current == TravelDestination.Wilderness) arena.Resources.RefillPotionSlots();
             lootChoices.Dequeue();
             if (!IsLootChoiceOpen) CloseModal();
@@ -336,7 +348,7 @@ namespace SlashDemo
         void OfferChallengeLoot()
         {
             for (int i = 0; i < ascension.CompletedRounds; i++)
-                lootChoices.Enqueue(AlchemyLoot.RollOptions(TreasureCatalog.All));
+                lootChoices.Enqueue(AlchemyLoot.RollOptions(TreasureCatalog.RandomPool, arena.Player.Realm));
             if (IsLootChoiceOpen) PauseForModal();
         }
 
@@ -369,7 +381,7 @@ namespace SlashDemo
         {
             TravelDestination.Wilderness => 1,
             TravelDestination.AscensionPlatform => 4,
-            TravelDestination.ScriptureLibrary => 2,
+            TravelDestination.ScriptureLibrary or TravelDestination.HiddenCavern => 2,
             _ => 0
         };
 
@@ -379,6 +391,9 @@ namespace SlashDemo
         public bool ShowsDestination(TravelDestination destination)
         {
             var resources = arena.Resources;
+            if (Current == TravelDestination.FinalBattle && Portal != null && resources.BloodSaberDefeated)
+                return false;
+            if (destination == TravelDestination.HiddenCavern) return !resources.ThreeTailFoxDefeated;
             if (destination == TravelDestination.Tribulation)
                 return !resources.FoundationTribulationCleared || resources.BloodSaberDefeated;
             return !UsesServiceVisit(destination) || resources.ServicesUnlocked;
@@ -400,12 +415,14 @@ namespace SlashDemo
             TravelMapEnvironment map;
             AscensionChallenge nextChallenge = null;
             Texture2D finalBossArt = null;
+            Texture2D foxArt = null;
             const EvilCultivatorBoss.Style finalBossStyle = EvilCultivatorBoss.Style.BloodSaber;
             try
             {
                 if (destination == TravelDestination.AscensionPlatform) nextChallenge = new AscensionChallenge();
                 if (destination == TravelDestination.FinalBattle)
                     finalBossArt = EvilCultivatorBoss.LoadArt(finalBossStyle);
+                if (destination == TravelDestination.HiddenCavern) foxArt = FoxDemon.LoadArt();
                 map = TravelMapEnvironment.Build(manor.parent, TravelMaps.Get(destination));
             }
             catch (System.Exception exception)
@@ -438,6 +455,7 @@ namespace SlashDemo
             Physics2D.SyncTransforms();
             if (destination == TravelDestination.Wilderness)
                 (wildernessEncounter ??= new WildernessEncounter()).SpawnPack(arena, map);
+            if (destination == TravelDestination.HiddenCavern) FoxDemon.Spawn(arena, map, foxArt);
             if (destination == TravelDestination.FinalBattle)
                 EvilCultivatorBoss.Spawn(arena, map, finalBossStyle, finalBossArt);
             if (destination == TravelDestination.HealingLodge) PlaceTreatmentMarker(map);
@@ -449,8 +467,8 @@ namespace SlashDemo
             }
             if (destination == TravelDestination.Market)
             {
-                pillStall.BeginVisit();
-                treasureStall.BeginVisit();
+                pillStall.BeginVisit(arena.Player.Realm);
+                treasureStall.BeginVisit(arena.Player.Realm);
                 var position = TravelMaps.MarketPortal;
                 Portal = TeleportFormation.Spawn(map, map.Definition.Ground(position.x, position.y), clearanceRadius: .9f);
                 pillStallMarker = DemoArt.InteractionLight("丹药摊光球", map.transform, map.Definition.Ground(421, 305), 1210, roundCore: true);

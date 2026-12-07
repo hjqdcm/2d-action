@@ -101,6 +101,13 @@ namespace SlashDemo
             => !collider.isTrigger && collider.transform.IsChildOf(map.transform)
                 && collider.GetComponent<SlashEnemy>() == null;
 
+        internal float ProjectileReach(Vector2 start, Vector2 direction, float reach, float radius)
+        {
+            foreach (var hit in Physics2D.CircleCastAll(start, radius, direction, reach))
+                if (IsMapObstacle(hit.collider)) reach = Mathf.Min(reach, Mathf.Max(0, hit.distance - .025f));
+            return reach;
+        }
+
         public bool Walkable(Vector2 p)
         {
             var boundary = map.WalkableBoundary;

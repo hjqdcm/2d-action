@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace SlashDemo
 {
-    public enum TravelDestination { Manor, AscensionPlatform, Wilderness, HealingLodge, Market, FinalBattle, Tribulation, ScriptureLibrary }
+    public enum TravelDestination { Manor, AscensionPlatform, Wilderness, HealingLodge, Market, FinalBattle, Tribulation, ScriptureLibrary, HiddenCavern }
 
     // All coordinates use the artwork's 1536 x 1024 reference, like the manor.
     public sealed class TravelMapDefinition
@@ -26,7 +26,8 @@ namespace SlashDemo
         public Vector2 WorldSize => destination switch
         {
             TravelDestination.AscensionPlatform or TravelDestination.HealingLodge => ManorEnvironment.WorldSize * .75f,
-            TravelDestination.Wilderness or TravelDestination.FinalBattle or TravelDestination.Tribulation => new Vector2(36, 24),
+            TravelDestination.Wilderness or TravelDestination.FinalBattle or TravelDestination.Tribulation
+                or TravelDestination.HiddenCavern => new Vector2(36, 24),
             TravelDestination.Market or TravelDestination.ScriptureLibrary => new Vector2(27, 18),
             _ => ManorEnvironment.WorldSize
         };
@@ -42,6 +43,7 @@ namespace SlashDemo
         {
             TravelDestination.Wilderness => new Color(0.48f, 0.53f, 0.44f),
             TravelDestination.Tribulation => new Color(0.36f, 0.40f, 0.43f),
+            TravelDestination.HiddenCavern => new Color(0.22f, 0.25f, 0.25f),
             _ => new Color(0.70f, 0.74f, 0.70f)
         };
     }
@@ -75,6 +77,15 @@ namespace SlashDemo
                     860,150, 960,180, 1120,215, 1255,300, 1285,440, 1310,560,
                     1260,655, 1145,720, 1015,745, 915,820, 925,1005, 730,1005,
                     730,850, 650,785, 455,745, 300,665, 245,525, 185,410, 300,255)),
+            new TravelMapDefinition(TravelDestination.HiddenCavern, "山洞 · 讨伐强敌", "SlashDemo/HiddenCavern-v2",
+                new Vector2(766, 820), new Rect(695, 970, 146, 24),
+                // Keep movement on the open floor, outside the stalagmites and rock piles.
+                Points(567,996, 974,996, 955,919, 970,850, 1039,787, 1146,773, 1235,714,
+                    1296,657, 1365,625, 1420,546, 1484,488, 1445,418, 1486,370, 1372,323,
+                    1322,276, 1227,261, 1125,222, 1045,191, 979,149, 825,145, 716,167, 636,189,
+                    535,211, 430,204, 340,231, 248,276, 173,327, 121,380, 71,417, 102,492,
+                    130,550, 185,617, 246,670, 327,734, 363,758, 438,801, 524,839, 599,871,
+                    584,928, 567,996)),
             HealingLodge(),
             new TravelMapDefinition(TravelDestination.Market, "坊市", "SlashDemo/Market-v1",
                 new Vector2(758, 890), new Rect(1199, 950, 100, 28),

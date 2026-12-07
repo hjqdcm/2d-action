@@ -8,15 +8,17 @@ namespace SlashDemo
     {
         public readonly string id, name, iconResource, description;
         public readonly int stacks;
-        public readonly bool showZeroStacks, cropIconToSquare;
+        public readonly bool showZeroStacks, cropIconToSquare, showStackBadge;
         public readonly float timeLeft, duration;
         public float RemainingFraction => duration > 0 ? Mathf.Clamp01(timeLeft / duration) : 1;
         public CombatBuffView(string id, string name, int stacks, string iconResource = null, string description = null,
-            float timeLeft = 0, float duration = 0, bool showZeroStacks = false, bool cropIconToSquare = false)
+            float timeLeft = 0, float duration = 0, bool showZeroStacks = false, bool cropIconToSquare = false,
+            bool showStackBadge = true)
         {
             this.id = id; this.name = name; this.stacks = stacks; this.iconResource = iconResource; this.description = description;
             this.timeLeft = timeLeft; this.duration = duration;
             this.showZeroStacks = showZeroStacks; this.cropIconToSquare = cropIconToSquare;
+            this.showStackBadge = showStackBadge;
         }
     }
 
@@ -121,6 +123,8 @@ namespace SlashDemo
         int enemyCodexIndex;
         Vector2 enemyListScroll, enemySkillScroll;
         readonly Dictionary<IReadOnlyList<AlchemyEntry>, float[]> alchemyRowOffsets = new Dictionary<IReadOnlyList<AlchemyEntry>, float[]>();
+        readonly Dictionary<AlchemyEntry, float> treasureDescriptionOffsets = new Dictionary<AlchemyEntry, float>();
+        const float TreasureDescriptionFitTolerance = 1f;
         float alchemyCardWidth;
         static readonly string[] CharacterPageNames = { "功法", "属性", "物品" };
         GUIStyle small, health, damage, status, travelTitle, travelButton;
@@ -135,6 +139,7 @@ namespace SlashDemo
         readonly GUIContent damageNumberContent = new GUIContent();
         readonly GUIContent resourceAmountContent = new GUIContent();
         GUIStyle buffName, buffStacks, passiveStacks, buffTooltipBody, buffTooltipTitle, bossCastName;
+        Texture2D foxLifeFlame, foxLifeOutline;
         readonly Dictionary<string, Texture2D> hudIcons = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
         readonly Dictionary<string, BuffCountdownMask> buffCountdowns = new Dictionary<string, BuffCountdownMask>(StringComparer.Ordinal);
         CombatBuffView hoveredBuff;
@@ -160,9 +165,10 @@ namespace SlashDemo
         static readonly Color Jade = new Color(0.22f, 0.43f, 0.34f);
         static readonly Color Cinnabar = new Color(0.61f, 0.23f, 0.18f);
         static readonly Color[] AlchemyNameColors = {
-            Color.white, new Color(0.46f, 0.75f, 1f), new Color(0.81f, 0.63f, 1f), new Color(1f, 0.65f, 0.32f)
+            Color.white, new Color(0.46f, 0.75f, 1f), new Color(0.81f, 0.63f, 1f), new Color(1f, 0.65f, 0.32f),
+            new Color(1f, 0.45f, 0.47f)
         };
-        static readonly string[] AlchemyQualityNames = { "白色", "蓝色", "紫色", "橙色" };
+        static readonly string[] AlchemyQualityNames = { "白色", "蓝色", "紫色", "橙色", "红色" };
 
         void Awake()
         {
@@ -352,12 +358,13 @@ namespace SlashDemo
                 Label(round, arena.Travel.TribulationCleared ? "渡劫完成"
                     : $"渡劫 · 第 {arena.Travel.TribulationRound} / {TribulationChallenge.RoundCount} 轮", status, Ink);
             }
-            if (arena.Travel?.Current == TravelDestination.FinalBattle && arena.Enemies.Count > 0)
+            if (arena.Enemies.Count > 0 && arena.Enemies[0] != null && arena.Enemies[0].Alive)
             {
                 var opponent = arena.Enemies[0];
-                var boss = opponent.GetComponent<EvilCultivatorBoss>();
-                if (boss != null && opponent.Alive)
+                if (arena.Travel?.Current == TravelDestination.FinalBattle && opponent.TryGetComponent<EvilCultivatorBoss>(out var boss))
                     DrawBossStatus(width, fightStatusTop, scale, opponent, boss);
+                else if (arena.Travel?.Current == TravelDestination.HiddenCavern && opponent.TryGetComponent<FoxDemon>(out var fox))
+                    DrawFoxBossStatus(width, fightStatusTop, scale, opponent, fox);
             }
             if (arena.Travel != null && arena.Travel.ShowPortalPrompt)
             {
@@ -415,6 +422,7 @@ namespace SlashDemo
             {
                 treasureScroll = pillScroll = enemyListScroll = enemySkillScroll = Vector2.zero;
                 enemyCodexIndex = 0;
+                treasureDescriptionOffsets.Clear();
             }
             if (DefeatPanelVisible) DrawDefeatPanel(width, height);
             else if (arena.Codex != null && arena.Codex.IsAlchemyOpen) DrawAlchemyCodex(width, height);
@@ -471,16 +479,7 @@ namespace SlashDemo
 
         void DrawBossStatus(float width, float top, float scale, SlashEnemy opponent, EvilCultivatorBoss boss)
         {
-            var panel = new Rect(width / 2 - 220, top, 440, 51);
-            DrawFrame(panel);
-            var gauge = new Rect(panel.x + 24, panel.y + 34, panel.width - 48, 8);
-            Label(new Rect(gauge.x, panel.y + 3, 250, 26),
-                opponent.name + " · " + opponent.Health + " / " + opponent.maxHealth, small, Ink);
-            if (boss.CastingSkill is string cast)
-                Label(new Rect(gauge.x + 250, panel.y + 3, gauge.width - 250, 26), cast, bossCastName, Cinnabar);
-            DrawGauge(gauge, opponent.Health / (float)opponent.maxHealth, Cinnabar);
-
-            var area = new Rect(gauge.x, panel.yMax + 10, gauge.width, 0);
+            Rect area = DrawBossHealth(width, top, opponent, boss.CastingSkill);
             int index = 0;
             if (boss.PassiveBuff is CombatBuffView passive)
                 DrawBuffSlot(BuffBarLayout.Slot(index++, area), passive, scale);
@@ -490,13 +489,99 @@ namespace SlashDemo
                 DrawBuffSlot(BuffBarLayout.Slot(index, area), transition, scale);
         }
 
+        void DrawFoxBossStatus(float width, float top, float scale, SlashEnemy opponent, FoxDemon fox)
+        {
+            Rect area = DrawBossHealth(width, top, opponent);
+            DrawFoxLifeFlames(area.xMax, top + 4, FoxDemon.TotalLives - fox.Life + 1);
+            if (opponent.GetComponent<FoxCombat>()?.FeintBuff is CombatBuffView feint)
+                DrawBuffSlot(BuffBarLayout.Slot(0, area), feint, scale);
+        }
+
+        Rect DrawBossHealth(float width, float top, SlashEnemy opponent, string detail = null)
+        {
+            var panel = new Rect(width / 2 - 220, top, 440, 51);
+            DrawFrame(panel);
+            var gauge = new Rect(panel.x + 24, panel.y + 34, panel.width - 48, 8);
+            Label(new Rect(gauge.x, panel.y + 3, 250, 26),
+                opponent.name + " · " + opponent.Health + " / " + opponent.maxHealth, small, Ink);
+            if (detail != null)
+                Label(new Rect(gauge.x + 250, panel.y + 3, gauge.width - 250, 26), detail, bossCastName, Cinnabar);
+            DrawGauge(gauge, opponent.Health / (float)opponent.maxHealth, Cinnabar);
+            return new Rect(gauge.x, panel.yMax + 10, gauge.width, 0);
+        }
+
+        void DrawFoxLifeFlames(float right, float top, int litCount)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            if (foxLifeFlame == null) CreateFoxLifeFlames();
+            const float size = 24, gap = 4;
+            float left = right - FoxDemon.TotalLives * (size + gap) + gap;
+            for (int i = 0; i < FoxDemon.TotalLives; i++)
+                GUI.DrawTexture(new Rect(left + i * (size + gap), top, size, size), i < litCount ? foxLifeFlame : foxLifeOutline);
+        }
+
+        void CreateFoxLifeFlames()
+        {
+            var contour = new Vector2[]
+            {
+                new(.52f, .96f), new(.61f, .83f), new(.65f, .71f), new(.63f, .60f), new(.73f, .65f),
+                new(.76f, .73f), new(.84f, .58f), new(.88f, .43f), new(.86f, .28f), new(.79f, .17f),
+                new(.67f, .09f), new(.52f, .055f), new(.38f, .07f), new(.25f, .13f), new(.16f, .23f),
+                new(.125f, .36f), new(.14f, .49f), new(.25f, .65f), new(.265f, .54f), new(.34f, .49f),
+                new(.35f, .63f), new(.41f, .75f), new(.49f, .85f)
+            };
+            const int resolution = 48;
+            var lit = new Color[resolution * resolution];
+            var outline = new Color[lit.Length];
+            var hot = new Color(1, .82f, .34f);
+            var ember = new Color(.94f, .30f, .08f);
+            var rim = new Color(.54f, .17f, .08f);
+            var ash = new Color(.42f, .31f, .22f);
+            for (int y = 0; y < resolution; y++)
+            for (int x = 0; x < resolution; x++)
+            {
+                var point = new Vector2((x + .5f) / resolution, (y + .5f) / resolution);
+                bool inside = false;
+                float distance = 1;
+                for (int i = 0, j = contour.Length - 1; i < contour.Length; j = i++)
+                {
+                    Vector2 a = contour[j], b = contour[i];
+                    if ((a.y > point.y) != (b.y > point.y) && point.x < a.x + (point.y - a.y) * (b.x - a.x) / (b.y - a.y))
+                        inside = !inside;
+                    distance = Mathf.Min(distance, SwordMotion.DistanceToBlade(point, a, b, out _));
+                }
+                float signedDistance = inside ? distance : -distance;
+                float coverage = Mathf.Clamp01(.5f + signedDistance * resolution);
+                float interior = Mathf.Clamp01(.5f + (signedDistance - .055f) * resolution);
+                Color flame = Color.Lerp(rim, Color.Lerp(hot, ember, point.y), interior);
+                flame.a = coverage;
+                lit[y * resolution + x] = flame;
+                ash.a = (coverage - interior) * .90f;
+                outline[y * resolution + x] = ash;
+            }
+            foxLifeFlame = MakeFoxLifeTexture("Fox life flame", resolution, lit);
+            foxLifeOutline = MakeFoxLifeTexture("Fox life outline", resolution, outline);
+        }
+
+        static Texture2D MakeFoxLifeTexture(string name, int resolution, Color[] pixels)
+        {
+            var texture = new Texture2D(resolution, resolution, TextureFormat.RGBA32, false)
+            {
+                name = name, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            texture.SetPixels(pixels);
+            texture.Apply(false, true);
+            return texture;
+        }
+
         void DrawBuffSlot(Rect slot, CombatBuffView buff, float scale)
         {
             DrawFrame(slot);
             if (!DrawHudIcon(slot, buff.iconResource, buff.cropIconToSquare ? SquareIconCrop : (Rect?)null))
                 Label(new Rect(slot.x + 4, slot.y + 20, slot.width - 8, 20), buff.name, buffName, Jade);
             DrawBuffCountdown(slot, buff);
-            if (buff.stacks > 0 || buff.showZeroStacks)
+            if (buff.showStackBadge && (buff.stacks > 0 || buff.showZeroStacks))
             {
                 Rect badge = BuffBarLayout.StackBadge(slot);
                 Box(badge, new Color(0.02f, 0.06f, 0.12f, 0.92f));
@@ -1060,7 +1145,7 @@ namespace SlashDemo
             var viewport = new Rect(panel.x + 28, panel.y + 99, panel.width - 56, panel.height - 127);
             switch (codex.AlchemyPage)
             {
-                case AlchemyCodexPage.Treasures: DrawAlchemyGrid(viewport, TreasureCatalog.All, ref treasureScroll); break;
+                case AlchemyCodexPage.Treasures: DrawAlchemyGrid(viewport, TreasureCatalog.All, ref treasureScroll, scrollDescriptions: true); break;
                 case AlchemyCodexPage.Pills: DrawAlchemyGrid(viewport, PillCatalog.All, ref pillScroll); break;
                 case AlchemyCodexPage.Enemies: DrawEnemyCodex(viewport); break;
             }
@@ -1093,6 +1178,19 @@ namespace SlashDemo
             Box(new Rect(detailX, viewport.y + 67, detailWidth, 1), Bronze);
 
             var portrait = new Rect(detailX, viewport.y + 82, 324, viewport.height - 82);
+            if (entry.FirstClearReward is AlchemyEntry reward)
+            {
+                const float rewardHeight = 72, rewardGap = 10;
+                portrait.height -= rewardHeight + rewardGap;
+                var rewardCard = new Rect(portrait.x, portrait.yMax + rewardGap, portrait.width, rewardHeight);
+                Box(rewardCard, new Color(.14f, .20f, .21f));
+                Outline(rewardCard, Bronze);
+                if (Event.current.type == EventType.Repaint)
+                    DrawHudIcon(new Rect(rewardCard.x + 10, rewardCard.y + 8, 56, 56), reward.IconResource);
+                Label(new Rect(rewardCard.x + 78, rewardCard.y + 8, rewardCard.width - 88, 23), "首胜掉落", codexBody, Color.white);
+                Label(new Rect(rewardCard.x + 78, rewardCard.y + 32, rewardCard.width - 88, 29), reward.Name,
+                    codexHeading, AlchemyNameColors[(int)reward.Quality]);
+            }
             Box(portrait, new Color(.81f, .78f, .65f));
             Outline(portrait, Bronze);
             if (Event.current.type == EventType.Repaint)
@@ -1101,8 +1199,17 @@ namespace SlashDemo
 
             float skillX = portrait.xMax + 18;
             float skillWidth = viewport.xMax - skillX;
-            Label(new Rect(skillX, portrait.y, skillWidth, 30), "技能", codexHeading, Jade);
-            DrawEnemySkills(new Rect(skillX, portrait.y + 36, skillWidth, portrait.height - 36), entry.Skills);
+            float skillY = portrait.y;
+            if (!string.IsNullOrEmpty(entry.Overview))
+            {
+                float summaryWidth = skillWidth - 24;
+                float summaryHeight = alchemyDescription.CalcHeight(new GUIContent(entry.Overview), summaryWidth);
+                Box(new Rect(skillX, skillY, skillWidth, summaryHeight + 20), new Color(.32f, .48f, .36f, .12f));
+                Label(new Rect(skillX + 12, skillY + 10, summaryWidth, summaryHeight), entry.Overview, alchemyDescription, Ink);
+                skillY += summaryHeight + 28;
+            }
+            Label(new Rect(skillX, skillY, skillWidth, 30), "技能", codexHeading, Jade);
+            DrawEnemySkills(new Rect(skillX, skillY + 36, skillWidth, viewport.yMax - skillY - 36), entry.Skills);
         }
 
         void DrawEnemySkills(Rect viewport, IReadOnlyList<(string Name, string Effect)> skills)
@@ -1127,11 +1234,13 @@ namespace SlashDemo
             GUI.EndScrollView();
         }
 
-        void DrawAlchemyGrid(Rect viewport, IReadOnlyList<AlchemyEntry> entries, ref Vector2 scroll)
+        void DrawAlchemyGrid(Rect viewport, IReadOnlyList<AlchemyEntry> entries, ref Vector2 scroll, bool scrollDescriptions = false)
         {
             const int columns = 5;
             const float gap = 10, padding = 12, imageSize = 112, titleHeight = 30;
             const float descriptionTop = padding + imageSize + 4 + titleHeight + 4;
+            float descriptionHeight = alchemyDescription.lineHeight * 5;
+            float fixedCardHeight = descriptionTop + descriptionHeight + padding;
             int rowCount = (entries.Count + columns - 1) / columns;
             float contentWidth = viewport.width - 20;
             float cardWidth = (contentWidth - (columns - 1) * gap) / columns;
@@ -1146,17 +1255,44 @@ namespace SlashDemo
                 rowOffsets = new float[rowCount + 1];
                 for (int row = 0; row < rowCount; row++)
                 {
-                    float descriptionHeight = 0;
-                    int end = Mathf.Min((row + 1) * columns, entries.Count);
-                    for (int i = row * columns; i < end; i++)
-                        descriptionHeight = Mathf.Max(descriptionHeight,
-                            alchemyDescription.CalcHeight(new GUIContent(entries[i].Effect), textWidth));
-                    rowOffsets[row + 1] = rowOffsets[row] + descriptionTop + descriptionHeight + padding + gap;
+                    float cardHeight = fixedCardHeight;
+                    if (!scrollDescriptions)
+                    {
+                        float rowTextHeight = 0;
+                        int end = Mathf.Min((row + 1) * columns, entries.Count);
+                        for (int i = row * columns; i < end; i++)
+                            rowTextHeight = Mathf.Max(rowTextHeight,
+                                alchemyDescription.CalcHeight(new GUIContent(entries[i].CodexDescription), textWidth));
+                        cardHeight = descriptionTop + rowTextHeight + padding;
+                    }
+                    rowOffsets[row + 1] = rowOffsets[row] + cardHeight + gap;
                 }
                 alchemyRowOffsets.Add(entries, rowOffsets);
             }
 
-            scroll = GUI.BeginScrollView(viewport, scroll, new Rect(0, 0, contentWidth, Mathf.Max(0, rowOffsets[rowCount] - gap)));
+            float contentHeight = Mathf.Max(0, rowOffsets[rowCount] - gap);
+            float wheelDistance = 0;
+            int wheelCard = -1;
+            var currentEvent = Event.current;
+            if (scrollDescriptions && currentEvent.type == EventType.ScrollWheel)
+            {
+                Vector2 mouse = currentEvent.mousePosition;
+                if (viewport.Contains(mouse))
+                {
+                    var description = new Rect(padding, descriptionTop, textWidth, descriptionHeight);
+                    wheelCard = TreasureDescriptionAt(mouse - viewport.position + scroll,
+                        new Vector2(cardWidth + gap, fixedCardHeight + gap), description, columns, entries.Count);
+                    if (wheelCard >= 0 && MeasureTreasureDescription(entries[wheelCard], textWidth)
+                        <= descriptionHeight + TreasureDescriptionFitTolerance)
+                        wheelCard = -1;
+                }
+                wheelDistance = currentEvent.delta.y * alchemyDescription.lineHeight;
+                if (wheelCard < 0)
+                    scroll.y = Mathf.Clamp(scroll.y + wheelDistance, 0, Mathf.Max(0, contentHeight - viewport.height));
+                currentEvent.Use();
+            }
+
+            scroll = GUI.BeginScrollView(viewport, scroll, new Rect(0, 0, contentWidth, contentHeight));
             for (int row = 0; row < rowCount; row++)
             {
                 float y = rowOffsets[row];
@@ -1180,11 +1316,56 @@ namespace SlashDemo
                     Outline(imageSlot, Bronze);
                     Label(new Rect(x + padding, imageSlot.yMax + 4, textWidth, titleHeight),
                         entry.Name, alchemyTitle, AlchemyNameColors[(int)entry.Quality]);
-                    Label(new Rect(x + padding, y + descriptionTop, textWidth, cardHeight - descriptionTop - padding),
-                        entry.Effect, alchemyDescription, new Color(0.94f, 0.92f, 0.85f));
+                    var description = new Rect(x + padding, y + descriptionTop, textWidth, cardHeight - descriptionTop - padding);
+                    if (scrollDescriptions)
+                        DrawTreasureDescription(description, entry, i == wheelCard ? wheelDistance : 0);
+                    else
+                        Label(description, entry.CodexDescription, alchemyDescription, new Color(0.94f, 0.92f, 0.85f));
                 }
             }
             GUI.EndScrollView();
+        }
+
+        static int TreasureDescriptionAt(Vector2 point, Vector2 pitch, Rect description, int columns, int count)
+        {
+            int column = Mathf.FloorToInt(point.x / pitch.x);
+            int row = Mathf.FloorToInt(point.y / pitch.y);
+            int index = row * columns + column;
+            if (row < 0 || column < 0 || column >= columns || index >= count) return -1;
+            Vector2 cardPoint = point - new Vector2(column * pitch.x, row * pitch.y);
+            return description.Contains(cardPoint) ? index : -1;
+        }
+
+        float MeasureTreasureDescription(AlchemyEntry entry, float width)
+            => alchemyDescription.CalcHeight(new GUIContent(entry.CodexDescription), width);
+
+        void DrawTreasureDescription(Rect viewport, AlchemyEntry entry, float wheelDistance)
+        {
+            const float scrollbarGutter = 8;
+            float textWidth = viewport.width;
+            float textHeight = MeasureTreasureDescription(entry, textWidth);
+            float maxScroll = 0;
+            if (textHeight > viewport.height + TreasureDescriptionFitTolerance)
+            {
+                textWidth -= scrollbarGutter;
+                textHeight = MeasureTreasureDescription(entry, textWidth);
+                maxScroll = textHeight - viewport.height;
+            }
+            treasureDescriptionOffsets.TryGetValue(entry, out float offset);
+            offset = Mathf.Clamp(offset + wheelDistance, 0, maxScroll);
+            if (wheelDistance != 0 && maxScroll > 0) treasureDescriptionOffsets[entry] = offset;
+
+            GUI.BeginGroup(viewport);
+            Label(new Rect(0, -offset, textWidth, textHeight), entry.CodexDescription, alchemyDescription,
+                new Color(0.94f, 0.92f, 0.85f));
+            GUI.EndGroup();
+            if (maxScroll <= 0) return;
+
+            var track = new Rect(viewport.xMax - 3, viewport.y, 3, viewport.height);
+            float thumbHeight = Mathf.Max(12, track.height * track.height / textHeight);
+            float thumbY = track.y + (track.height - thumbHeight) * (offset / maxScroll);
+            Box(track, new Color(.94f, .92f, .85f, .13f));
+            Box(new Rect(track.x, thumbY, track.width, thumbHeight), new Color(.94f, .92f, .85f, .57f));
         }
 
         void DrawTechniqueDetails(Rect viewport, TechniqueDefinition technique, ref Vector2 scroll)
@@ -1260,22 +1441,26 @@ namespace SlashDemo
             int previousDepth = GUI.depth;
             GUI.depth = -30;
             Box(new Rect(0, 0, width, height), new Color(.08f, .12f, .10f, .70f));
-            var panel = new Rect(width / 2 - 510, height / 2 - 232, 1020, 464);
+            const float margin = 24, gap = 16, foxCardWidth = 460, panelHeight = 464;
+            var travel = arena.Travel;
+            bool foxReward = travel.Current == TravelDestination.HiddenCavern;
+            bool challengeReward = travel.Current == TravelDestination.AscensionPlatform;
+            float panelWidth = foxReward ? foxCardWidth + 2 * margin : 1020;
+            var panel = new Rect((width - panelWidth) * .5f, (height - panelHeight) * .5f, panelWidth, panelHeight);
             Box(panel, new Color(.88f, .83f, .70f, .98f));
             DrawFrame(panel);
 
-            var travel = arena.Travel;
-            bool treasure = travel.Current == TravelDestination.AscensionPlatform;
             Label(new Rect(panel.x, panel.y + 18, panel.width, 42),
-                treasure ? "升仙台结算 · 选择法宝" : "山野通关 · 选择丹药", travelTitle, Ink);
+                foxReward ? "山洞首胜" : challengeReward ? "升仙台结算 · 选择法宝" : "山野通关 · 选择丹药", travelTitle, Ink);
             int total = travel.ChallengeCompletedRounds;
             var details = new Rect(panel.x, panel.y + 63, panel.width, 30);
-            if (treasure)
+            if (foxReward)
+                Label(details, "三尾赤狐 · 专属法宝", status, Jade);
+            else if (challengeReward)
                 Label(details, $"胜利 {total} 场 · 法宝 {total - travel.RemainingLootChoices + 1} / {total} · 三选一", status, Jade);
             else
                 DrawResourceAmount(details, SpiritStoneIcon, $"+{travel.LootSpiritStones} · 丹药三选一", status, Jade, 28);
 
-            const float margin = 24, gap = 16;
             var options = travel.LootOptions;
             float cardWidth = (panel.width - 2 * margin - (options.Count - 1) * gap) / options.Count;
             for (int i = 0; i < options.Count; i++)
@@ -1437,6 +1622,18 @@ namespace SlashDemo
             int choiceCount = 0;
             foreach (var choice in TravelMaps.Choices)
                 if (travel.ShowsDestination(choice.destination)) choiceCount++;
+            if (choiceCount == 0)
+            {
+                var emptyPanel = new Rect(width / 2 - 220, height / 2 - 136, 440, 272);
+                Box(emptyPanel, new Color(.88f, .83f, .70f, .96f));
+                DrawFrame(emptyPanel);
+                Label(new Rect(emptyPanel.x, emptyPanel.y + 20, emptyPanel.width, 48), "选择去处", travelTitle, Ink);
+                Label(new Rect(emptyPanel.x, emptyPanel.y + 96, emptyPanel.width, 32), "暂无可前往的地点", status, Ink);
+                if (GUI.Button(new Rect(emptyPanel.center.x - 99, emptyPanel.y + 180, 198, 44), "关闭", travelButton))
+                    travel.CancelSelection();
+                GUI.depth = previousDepth;
+                return;
+            }
             float fixedWidth = margin * 2 + gap * (choiceCount - 1);
             float cardWidth = Mathf.Min(maxCardWidth, (width - 48 - fixedWidth) / choiceCount);
             float panelWidth = fixedWidth + cardWidth * choiceCount;
@@ -1505,6 +1702,7 @@ namespace SlashDemo
             foreach (var enemy in arena.Enemies)
             {
                 if (enemy == null || !enemy.gameObject.activeInHierarchy) continue;
+                if (enemy.GetComponent<FoxDemon>() != null) continue;
                 if (enemy.TryGetComponent<EvilCultivatorBoss>(out var boss) && !boss.ShowsWorldHealth) continue;
                 float labelHeight = enemy.GetComponent<ObliqueActor>().LabelHeight;
                 Vector3 p = arena.WorldCamera.WorldToScreenPoint(arena.View.LiftPoint(enemy.transform.position, labelHeight));
@@ -1581,6 +1779,8 @@ namespace SlashDemo
         {
             if (font != null) Destroy(font);
             if (paper != null) Destroy(paper);
+            if (foxLifeFlame != null) Destroy(foxLifeFlame);
+            if (foxLifeOutline != null) Destroy(foxLifeOutline);
             foreach (var countdown in buffCountdowns.Values) countdown.Dispose();
             buffCountdowns.Clear();
         }

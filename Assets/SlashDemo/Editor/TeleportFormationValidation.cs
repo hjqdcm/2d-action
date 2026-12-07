@@ -159,6 +159,8 @@ namespace SlashDemo.Editor
                         else if (destination == TravelDestination.Wilderness)
                             Check(arena.Enemies.Count > 0 && arena.Enemies.Count == (arena.Enemies[0].GetComponent<SnakeDemon>() != null
                                 ? SnakeDemon.WildernessCount : arena.Enemies[0].rockBear ? BearDemon.WildernessCount : ApeDemon.WildernessCount), "Wilderness entry has an incorrect pack size.");
+                        else if (destination == TravelDestination.HiddenCavern)
+                            Check(arena.Enemies.Count == 1 && arena.Enemies[0].GetComponent<FoxDemon>() != null, "The cave must spawn one fox elite.");
                         else Check(arena.Enemies.Count == 0, "Non-combat destination spawned enemies.");
                         keys = new KeyboardState(); Advance(7); break;
                     case 7:

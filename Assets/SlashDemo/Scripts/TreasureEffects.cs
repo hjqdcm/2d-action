@@ -7,7 +7,7 @@ namespace SlashDemo
     {
         None, CloudRebuild, IronCharge, DashRefund, UltimateRefund, LowHealthShield, FirstHitSlow,
         OverhealShield, HitGuard, CloudFinisher, EarlyScarBurst, UltimateRequirement, TechniqueHeavyLink,
-        FinisherWave, LethalGuard, MultiHitBurst, TargetMark, MovementHit
+        FinisherWave, LethalGuard, MultiHitBurst, TargetMark, MovementHit, FoxAfterimage
     }
 
     sealed class TreasureAttack

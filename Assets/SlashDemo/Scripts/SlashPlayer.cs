@@ -16,6 +16,7 @@ namespace SlashDemo
     {
         const float AttackMoveMultiplier = 0.5f;
         const float ComboRecoveryDuration = 0.1f;
+        const float ConfusionDuration = 3;
         const float SwordHitShake = .011f;
         float comboRecoveryLeft;
         public bool IsComboRecovering => comboRecoveryLeft > 0;
@@ -134,11 +135,18 @@ namespace SlashDemo
             * (HasFlowingCloud ? techniqueCombo.AttackMoveSpeedMultiplier(Realm) : 1);
         float SealSlowRemaining => arena?.Travel?.ChallengeSlowRemaining ?? 0;
         float SealSlowRate => SealSlowRemaining > 0 ? AscensionCultivator.SealSlowMultiplier : 1;
+        double confusionUntil;
+        float ConfusionRemaining => Mathf.Max(0, (float)(confusionUntil - Time.timeAsDouble));
+
+        internal void ApplyConfusion() => confusionUntil = Time.timeAsDouble + ConfusionDuration;
+
         internal float WalkingSpeed => moveSpeed * (1 + AlchemyBonus(AlchemyStat.Move)) * SealSlowRate
             * (ComboStacks >= FlowingCloud.maxStacks && HasScripture(ScriptureArt.CloudMovement) ? 1.10f : 1);
         internal float HeavyChargeSpeed => (HasIronSword ? IronChargeSpeed : 1) * SealSlowRate;
         readonly PillEffects pillEffects = new PillEffects();
         readonly TreasureEffects treasureEffects = new TreasureEffects();
+        FoxPendant foxPendant;
+        Vector2 dashOrigin;
         TreasureAttack swingTreasureAttack;
         int swingBaseDamage;
         bool treasureFinisherHit;
@@ -158,6 +166,7 @@ namespace SlashDemo
         {
             int previousMax = EffectiveMaxHealth;
             treasureEffects.Equip(entry);
+            if (treasureEffects.Has(TreasureTrigger.FoxAfterimage)) foxPendant ??= new FoxPendant(this, arena);
             MaintainHealthRatio(previousMax);
         }
 
@@ -201,6 +210,11 @@ namespace SlashDemo
         {
             buffs.Clear();
             if (!IsAlive) return;
+            float confusion = ConfusionRemaining;
+            if (confusion > 0)
+                buffs.AddOrUpdate(new CombatBuffView("fox-confusion", "混乱", 1, iconResource: "SlashDemo/FoxConfusionIcon",
+                    description: "W 与 S 互换，A 与 D 互换。",
+                    timeLeft: confusion, duration: ConfusionDuration, showStackBadge: false));
             float sealSlow = SealSlowRemaining;
             if (sealSlow > 0)
                 buffs.AddOrUpdate(new CombatBuffView("ascension-seal-slow", "符缚", 1,
@@ -307,6 +321,7 @@ namespace SlashDemo
         readonly List<Collider2D> dashIgnoredColliders = new List<Collider2D>(24);
         Vector2 move, dashDirection, recoil, attackAim;
         float attackAge, lastAttackEnd = -10, dashRemaining, dashCooldownLeft, invulnerability, flash, ghostTimer;
+        UnityEngine.Object recentRepeatableHitSource;
         bool queued;
 
         void Awake()
@@ -341,7 +356,7 @@ namespace SlashDemo
             }
             float dt = Time.deltaTime;
             bool inputBlocked = arena.InputBlocked;
-            move = inputBlocked ? Vector2.zero : arena.View.Movement(DemoInput.Move);
+            move = inputBlocked ? Vector2.zero : arena.View.Movement(DemoInput.ReadMove(ConfusionRemaining > 0));
             if (inputBlocked)
             {
                 queued = false; inputBuffer.Clear();
@@ -377,6 +392,7 @@ namespace SlashDemo
             ironCooldownLeft = Mathf.Max(0, ironCooldownLeft - dt);
             ironBodyLeft = Mathf.Max(0, ironBodyLeft - dt);
             Ultimate?.Advance(dt);
+            foxPendant?.Advance(dt);
             if (arena.Paused) return;
             techniqueCombo.ExpireStacks(Time.time);
             if (!IsAttacking && Time.time - lastAttackEnd > comboResetTime)
@@ -408,7 +424,11 @@ namespace SlashDemo
             {
                 heavyPressedQueued = heavyReleaseQueued = false;
                 dashRemaining = Mathf.Max(0, dashRemaining - dt);
-                if (!IsDashing) treasureEffects.FinishDash();
+                if (!IsDashing)
+                {
+                    treasureEffects.FinishDash();
+                    foxPendant?.LeaveAfterimage(dashOrigin, dashDirection);
+                }
                 ghostTimer -= dt;
                 if (ghostTimer <= 0) { arena.Effects.Ghost(transform); ghostTimer = 0.025f; }
             }
@@ -591,6 +611,7 @@ namespace SlashDemo
             }
             CancelHeavyAttack();
             InterruptCombo(StackInterruption.Dodge);
+            dashOrigin = body.position;
             dashDirection = direction.sqrMagnitude > 0.001f ? direction.normalized : Aim;
             dashRemaining = dashDuration;
             IgnoreDashEnemyCollisions();
@@ -1089,8 +1110,11 @@ namespace SlashDemo
             float chance = CriticalChance;
             bool critical = damage > 0 && (chance >= 1 || (chance > 0 && Random.value < chance));
             if (critical) damage = Mathf.RoundToInt(damage * (1 + CriticalDamage));
-            enemy.TakeHit(damage + movementDamage, direction, force, heavy, critical: critical);
-            return damage + movementDamage > 0;
+            int totalDamage = damage + movementDamage;
+            bool landed = enemy.TryTakeHit(totalDamage, direction, force, heavy, critical: critical, attacker: this) && totalDamage > 0;
+            if (landed && direct && rawDamage > 0 && kind is (PlayerAttackKind.Normal or PlayerAttackKind.Heavy))
+                foxPendant?.TryPounce(enemy, rawDamage);
+            return landed;
         }
 
         void RecordTreasureHit(TreasureAttack attack, SlashEnemy enemy, PlayerAttackKind kind, int baseDamage)
@@ -1128,7 +1152,7 @@ namespace SlashDemo
                 float reach = radius + enemy.Radius;
                 if (direction.sqrMagnitude <= reach * reach)
                     enemy.TakeHit(ScaleAlchemyDamage(damage, PlayerAttackKind.Secondary, TreasureMarkBonus(enemy)),
-                        direction.normalized, 0);
+                        direction.normalized, 0, attacker: this);
             }
         }
 
@@ -1150,6 +1174,9 @@ namespace SlashDemo
         public bool TakeDamage(int damage, Vector2 direction)
             => ApplyDamage(damage, direction, DamageKind.Hit);
 
+        internal bool TakeDamage(int damage, Vector2 direction, UnityEngine.Object repeatableHitSource)
+            => ApplyDamage(damage, direction, DamageKind.Hit, repeatableHitSource: repeatableHitSource);
+
         internal bool TakeChallengeDamage(int damage, Vector2 direction, SlashEnemy opponent)
             => ApplyDamage(damage, direction, DamageKind.Hit, opponent);
 
@@ -1165,12 +1192,15 @@ namespace SlashDemo
         internal bool TakeTribulationDamage()
             => ApplyDamage(1 + (EffectiveMaxHealth - 1) / 10, Vector2.zero, DamageKind.Tribulation);
 
-        bool ApplyDamage(int damage, Vector2 direction, DamageKind kind, SlashEnemy challenger = null)
+        bool ApplyDamage(int damage, Vector2 direction, DamageKind kind, SlashEnemy challenger = null,
+            UnityEngine.Object repeatableHitSource = null)
         {
             if (!IsAlive || invincible) return false;
             bool tribulation = kind == DamageKind.Tribulation;
+            // A returning projectile may hit through the brief invulnerability it created on the way out.
+            bool repeatHit = repeatableHitSource != null && recentRepeatableHitSource == repeatableHitSource;
             if (!tribulation && (treasureEffects.Invulnerable || IsUltimateActive
-                || (kind == DamageKind.Hit && invulnerability > 0) || IsDashing
+                || (kind == DamageKind.Hit && invulnerability > 0 && !repeatHit) || IsDashing
                 || (HasFlowingCloud && IsTechniqueActive))) return false;
             bool spellDamageOverTime = kind == DamageKind.SpellDamageOverTime;
             bool quietDamage = kind == DamageKind.BloodMist || spellDamageOverTime;
@@ -1190,6 +1220,11 @@ namespace SlashDemo
             int previousHealth = Health;
             Health = Mathf.Max(0, Health - damage);
             bool lethal = !IsAlive;
+            if (lethal)
+            {
+                confusionUntil = 0;
+                foxPendant?.Clear();
+            }
             if (!lethal && damage > 0)
                 treasureEffects.OnHurt(previousHealth, Health, EffectiveMaxHealth);
             if (!protectedCharge && (!quietDamage || lethal))
@@ -1197,7 +1232,11 @@ namespace SlashDemo
                 InterruptCombo(lethal ? StackInterruption.Clear : StackInterruption.Preserve);
                 CancelHeavyAttack();
             }
-            if (kind == DamageKind.Hit) invulnerability = 0.8f;
+            if (kind == DamageKind.Hit)
+            {
+                invulnerability = 0.8f;
+                recentRepeatableHitSource = repeatableHitSource;
+            }
             if (!quietDamage || lethal)
             {
                 flash = 0.1f;
@@ -1237,6 +1276,7 @@ namespace SlashDemo
         public void Teleport(Vector2 position)
         {
             RestoreDashEnemyCollisions(true);
+            foxPendant?.Clear();
             ironBodyLeft = 0;
             if (arena != null && arena.Effects != null) arena.Effects.ClearSwordScars(this);
             InterruptCombo();
@@ -1690,10 +1730,20 @@ namespace SlashDemo
                 heavyPressedQueued = heavyReleaseQueued = ultimatePressedQueued = false;
             }
         }
-        void OnDisable() { dashRemaining = 0; RestoreDashEnemyCollisions(true); rebuildReward.Clear(); InterruptCombo(); CancelHeavyAttack(); }
+        void OnDisable()
+        {
+            dashRemaining = 0;
+            confusionUntil = 0;
+            foxPendant?.Clear();
+            RestoreDashEnemyCollisions(true);
+            rebuildReward.Clear();
+            InterruptCombo();
+            CancelHeavyAttack();
+        }
         void OnDestroy()
         {
             ultimate?.Dispose();
+            foxPendant?.Dispose();
             RestoreDashEnemyCollisions(true);
             if (scabbardSprite != null) Destroy(scabbardSprite);
             if (trailMesh != null) Destroy(trailMesh);

@@ -6,13 +6,13 @@ namespace SlashDemo
 {
     static class AlchemyLoot
     {
-        public static AlchemyEntry[] RollOptions(IReadOnlyList<AlchemyEntry> catalog, int count = 3)
+        public static AlchemyEntry[] RollOptions(IReadOnlyList<AlchemyEntry> catalog, CultivationRealm realm, int count = 3)
         {
             var options = new AlchemyEntry[count];
             var pool = new List<AlchemyEntry>();
             for (int i = 0; i < options.Length; i++)
             {
-                var quality = RollQuality();
+                var quality = RollQuality(realm);
                 pool.Clear();
                 foreach (var item in catalog)
                     if (item.Quality == quality && Array.IndexOf(options, item, 0, i) < 0) pool.Add(item);
@@ -21,12 +21,15 @@ namespace SlashDemo
             return options;
         }
 
-        static AlchemyQuality RollQuality()
+        static AlchemyQuality RollQuality(CultivationRealm realm)
         {
-            int roll = Random.Range(0, 100);
-            return roll < 60 ? AlchemyQuality.White
-                : roll < 90 ? AlchemyQuality.Blue
-                : roll < 99 ? AlchemyQuality.Purple
+            var (whiteCutoff, blueCutoff, purpleCutoff) = realm == CultivationRealm.QiRefining
+                ? (800, 950, 995)
+                : (600, 900, 990);
+            int roll = Random.Range(0, 1000);
+            return roll < whiteCutoff ? AlchemyQuality.White
+                : roll < blueCutoff ? AlchemyQuality.Blue
+                : roll < purpleCutoff ? AlchemyQuality.Purple
                 : AlchemyQuality.Orange;
         }
     }

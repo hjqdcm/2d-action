@@ -14,9 +14,9 @@ namespace SlashDemo
 
         internal MarketStall(bool sellsTreasures) => SellsTreasures = sellsTreasures;
 
-        internal void BeginVisit()
+        internal void BeginVisit(CultivationRealm realm)
         {
-            offers = RollOffers();
+            offers = RollOffers(realm);
             RefreshPrice = SellsTreasures ? 50 : 30;
         }
 
@@ -31,10 +31,10 @@ namespace SlashDemo
             return true;
         }
 
-        internal bool TryRefresh(GameResources resources)
+        internal bool TryRefresh(GameResources resources, CultivationRealm realm)
         {
             if (RefreshPrice > resources.SpiritStones) return false;
-            var newOffers = RollOffers();
+            var newOffers = RollOffers(realm);
             if (!resources.TryChangeSpiritStones(-(int)RefreshPrice)) return false;
 
             offers = newOffers;
@@ -42,9 +42,9 @@ namespace SlashDemo
             return true;
         }
 
-        (AlchemyEntry Item, int Price, bool Sold)[] RollOffers()
+        (AlchemyEntry Item, int Price, bool Sold)[] RollOffers(CultivationRealm realm)
         {
-            var entries = AlchemyLoot.RollOptions(SellsTreasures ? TreasureCatalog.All : PillCatalog.All, OfferCount);
+            var entries = AlchemyLoot.RollOptions(SellsTreasures ? TreasureCatalog.RandomPool : PillCatalog.All, realm, OfferCount);
             var stock = new (AlchemyEntry, int, bool)[entries.Length];
             int priceFactor = SellsTreasures ? 2 : 1;
             for (int i = 0; i < entries.Length; i++)

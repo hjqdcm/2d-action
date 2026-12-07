@@ -26,17 +26,19 @@ namespace SlashDemo
         public int Health { get; private set; }
         public bool Alive => Health > 0;
         internal bool CanTakeHit => Alive && (apeCombat == null || !apeCombat.IsAirborne)
+            && foxCombat?.IsChangingLife != true
             && finalBoss?.IsTransitionInvulnerable != true;
         internal bool IsStunned => Time.timeAsDouble < stunnedUntil;
-        public bool IsChasing => Alive && !trainingDummy && !IsStunned && (bearCombat?.IsChasing ?? snakeCombat?.IsChasing
+        public bool IsChasing => Alive && !trainingDummy && !IsStunned && foxCombat?.HoldsPosition != true && (bearCombat?.IsChasing ?? snakeCombat?.IsChasing
             ?? apeCombat?.IsChasing ?? cultivator?.IsChasing ?? finalBoss?.IsChasing ?? phase == Phase.Chase);
         public float Radius => GetComponent<CircleCollider2D>().radius;
 
         internal void Stun(float duration)
         {
-            if (!Alive) return;
+            if (!Alive || foxCombat?.IsChangingLife == true) return;
             stunnedUntil = System.Math.Max(stunnedUntil, Time.timeAsDouble + duration);
             body.linearVelocity = Vector2.zero;
+            if (foxCombat?.Busy == true) foxCombat.Stop();
         }
 
         enum Phase { Chase, Windup, Recover, Dead }
@@ -45,6 +47,7 @@ namespace SlashDemo
         Rigidbody2D body;
         Transform visual, warning;
         ObliqueActor presentation;
+        WildernessNavigation navigation;
         SpriteRenderer[] sprites;
         Color[] colors;
         Vector2 lockedAim;
@@ -59,6 +62,8 @@ namespace SlashDemo
         SnakeCombat snakeCombat;
         ApeDemon ape;
         ApeCombat apeCombat;
+        FoxDemon fox;
+        FoxCombat foxCombat;
         AscensionCultivator cultivator;
         EvilCultivatorBoss finalBoss;
         long trainingDamage;
@@ -71,6 +76,8 @@ namespace SlashDemo
             bear = GetComponent<BearDemon>();
             snake = GetComponent<SnakeDemon>();
             ape = GetComponent<ApeDemon>();
+            fox = GetComponent<FoxDemon>();
+            navigation = GetComponent<WildernessNavigation>();
             cultivator = GetComponent<AscensionCultivator>();
             finalBoss = GetComponent<EvilCultivatorBoss>();
             visual = transform.Find("Visual");
@@ -107,6 +114,8 @@ namespace SlashDemo
                 if (apeCombat == null) apeCombat = gameObject.AddComponent<ApeCombat>();
                 apeCombat.Initialize(this, arena, presentation, warning);
             }
+            if (fox != null)
+                foxCombat = gameObject.AddComponent<FoxCombat>().Initialize(fox, this, arena, presentation, body, navigation);
             if (cultivator != null) cultivator.InitializeCombat(arena, presentation, warning);
             if (finalBoss != null) finalBoss.InitializeCombat(arena, presentation, warning);
         }
@@ -142,6 +151,7 @@ namespace SlashDemo
             if (apeCombat != null) { apeCombat.Tick(Time.deltaTime); return; }
             if (cultivator != null) { cultivator.Tick(Time.deltaTime); return; }
             if (finalBoss != null) { finalBoss.Tick(Time.deltaTime); return; }
+            if (foxCombat != null) { foxCombat.Tick(Time.deltaTime); return; }
             if (trainingDummy || arena.Player == null || !arena.Player.IsAlive) return;
             Vector2 toPlayer = arena.Player.transform.position - transform.position;
             if (phase == Phase.Recover)
@@ -185,7 +195,7 @@ namespace SlashDemo
             if (bearCombat != null) { bearCombat.FixedTick(Vector2.zero); return; }
             if (cultivator != null) { cultivator.FixedTick(Time.fixedDeltaTime); return; }
             if (finalBoss != null) { finalBoss.FixedTick(Time.fixedDeltaTime); return; }
-            var navigation = snake != null ? snake.Navigation : ape?.Navigation;
+            if (foxCombat?.HoldsPosition == true) { foxCombat.FixedTick(Time.fixedDeltaTime); return; }
             Vector2 velocity = Vector2.zero;
             if (IsChasing && arena.Player != null && arena.Player.IsAlive)
             {
@@ -200,17 +210,35 @@ namespace SlashDemo
                     float gap = snake != null || ape != null ? Radius + other.Radius + .65f : 1.1f;
                     if (away.magnitude < gap && away.sqrMagnitude > 0.001f) separation += away.normalized * (gap - away.magnitude);
                 }
-                velocity += (toward + separation * 1.8f).normalized * EffectiveMoveSpeed;
+                velocity += (toward + separation * 1.8f).normalized * (EffectiveMoveSpeed * (foxCombat?.PursuitSpeedScale ?? 1));
             }
             body.linearVelocity = navigation != null ? navigation.ConstrainVelocity(velocity, Time.fixedDeltaTime) : velocity;
         }
 
-        public void TakeHit(int amount, Vector2 direction, float force, bool heavy = false, bool interrupt = true, bool critical = false)
+        public void TakeHit(int amount, Vector2 direction, float force, bool heavy = false, bool interrupt = true, bool critical = false,
+            SlashPlayer attacker = null)
+            => TryTakeHit(amount, direction, force, heavy, interrupt, critical, attacker);
+
+        internal bool TryTakeHit(int amount, Vector2 direction, float force, bool heavy = false, bool interrupt = true,
+            bool critical = false, SlashPlayer attacker = null)
         {
-            if (!CanTakeHit) return;
+            if (!CanTakeHit) return false;
+            if (amount > 0 && foxCombat?.TryGuardHit(attacker) == true)
+            {
+                arena.Effects.Number(transform.position, "格挡", DemoArt.Gold);
+                return false;
+            }
             if (amount > 0 && cultivator != null) amount = cultivator.MitigateHit(amount);
             int previousHealth = Health;
             int remaining = Mathf.Max(0, Health - amount);
+            if (remaining == 0 && foxCombat != null && fox.AdvanceLife())
+            {
+                maxHealth = Health = fox.LifeHealth;
+                flash = 0;
+                stunnedUntil = 0;
+                foxCombat.ChangeLife();
+                return true;
+            }
             Health = finalBoss?.LimitHealthForTransition(remaining) ?? remaining;
             if (trainingDummy && Health < previousHealth)
                 RecordTrainingHit(previousHealth - Health, Time.timeAsDouble);
@@ -230,13 +258,14 @@ namespace SlashDemo
                     cultivator?.OnSurvivedHit();
                     finalBoss?.AdvanceBloodSaberStage();
                 }
-                return;
+                return true;
             }
-            warning.gameObject.SetActive(false);
+            if (warning != null) warning.gameObject.SetActive(false);
             phase = Phase.Dead;
             if (bearCombat != null) bearCombat.Stop();
             if (snakeCombat != null) snakeCombat.Stop();
             if (apeCombat != null) apeCombat.Stop();
+            if (foxCombat != null) foxCombat.Stop();
             if (cultivator != null) cultivator.Stop();
             if (finalBoss != null) finalBoss.Stop();
             GetComponent<Collider2D>().enabled = false;
@@ -245,6 +274,7 @@ namespace SlashDemo
             arena.EnemyKilled(this);
             deathAge = 0;
             presentation.SetDeathProgress(0);
+            return true;
         }
 
         void RecordTrainingHit(int damageDealt, double now)
@@ -281,6 +311,7 @@ namespace SlashDemo
 
         public void ApplyTuning(SlashTuningSettings settings)
         {
+            if (fox != null) { fox.ApplyAttackTuning(settings); return; }
             // Record each enemy's wave-scaled baseline once, rather than multiplying it repeatedly.
             if (baseHealth == 0) { baseHealth = maxHealth; baseSpeed = moveSpeed; }
             int nextMax = cultivator != null ? cultivator.TunedMaxHealth(settings)

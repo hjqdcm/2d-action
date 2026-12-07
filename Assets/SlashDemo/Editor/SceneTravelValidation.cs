@@ -13,6 +13,7 @@ namespace SlashDemo.Editor
         const string Pending = "SlashDemo.SceneTravelValidation.Pending";
         static int stage, choice, afterFrame, health, swings, expectedFortune;
         static double next;
+        static float caveNextLifeHit;
         static SlashPlayer original;
         static Quaternion rotation;
         static float zoom;
@@ -341,6 +342,56 @@ namespace SlashDemo.Editor
                             Advance(66);
                             break;
                         }
+                        if (travel.Current == TravelDestination.HiddenCavern)
+                        {
+                            Check(SceneTravel.FortuneCost(travel.Current) == 2 && arena.Enemies.Count == 1
+                                && arena.Enemies[0].GetComponent<FoxDemon>() != null && arena.InCombat && travel.Portal == null,
+                                "The cave must cost two fortune points and begin with only the fox elite.");
+                            var fox = arena.Enemies[0];
+                            Check(fox.GetComponent<WildernessNavigation>().Walkable(fox.transform.position),
+                                "The cave fox spawned against a wall.");
+                            Check(fox.Health == 500 && fox.maxHealth == 500, "The fox must start with 500 health.");
+                            fox.TakeHit(100000, Vector2.right, 0);
+                            Check(fox.Health == 600 && arena.InCombat && travel.Portal == null
+                                && travel.ShowsDestination(TravelDestination.HiddenCavern),
+                                "The first defeated tail must leave the 600-health life in combat.");
+                            fox.TakeHit(100000, Vector2.right, 0);
+                            Check(fox.Health == 600, "An immediate hit skipped the second life.");
+                            Advance(880);
+                            caveNextLifeHit = Time.time + 1.23f;
+                            break;
+                        }
+                        QueueKeys(new KeyboardState(Key.Escape));
+                        Advance(9);
+                        break;
+                    case 880:
+                        if (Time.time < caveNextLifeHit) break;
+                        arena.Enemies[0].TakeHit(100000, Vector2.right, 0);
+                        Check(arena.Enemies[0].Health == 800 && arena.InCombat && travel.Portal == null
+                            && travel.ShowsDestination(TravelDestination.HiddenCavern),
+                            "The second defeated tail must leave the 800-health life in combat.");
+                        Advance(881);
+                        caveNextLifeHit = Time.time + 1.23f;
+                        break;
+                    case 881:
+                        if (Time.time < caveNextLifeHit) break;
+                        arena.Enemies[0].TakeHit(100000, Vector2.right, 0);
+                        Check(!arena.InCombat && travel.Portal != null && travel.IsLootChoiceOpen,
+                            "Defeating the final tail did not open the cave exit and reward.");
+                        Check(travel.TryClaimLoot(0), "The fox reward could not be claimed.");
+                        original.Teleport(travel.Portal.transform.position);
+                        Advance(882);
+                        break;
+                    case 882:
+                        Check(travel.ShowPortalPrompt && travel.TryOpenPortal(), "The cave exit could not be used.");
+                        Check(!travel.ShowsDestination(TravelDestination.HiddenCavern)
+                            && !travel.CanSelectDestination(TravelDestination.HiddenCavern)
+                            && travel.ShowsDestination(TravelDestination.Wilderness), "The cave picker did not remove only the cleared route.");
+                        travel.SelectDestination(TravelDestination.HiddenCavern);
+                        Check(travel.Current == TravelDestination.HiddenCavern && travel.IsSelectionOpen,
+                            "The cleared cave could still be selected.");
+                        travel.CancelSelection();
+                        Debug.Log("CAVE_ELITE_PASS: two-point route, three fox lives, victory reward, cleared route hidden.");
                         QueueKeys(new KeyboardState(Key.Escape));
                         Advance(9);
                         break;
@@ -549,6 +600,8 @@ namespace SlashDemo.Editor
                         Check(!arena.InputBlocked && !travel.IsSelectionOpen, "Controls did not resume after returning home.");
                         Check(arena.Resources.SpiritStones == 45 && arena.Resources.FortunePoints == expectedFortune,
                             "Returning home must preserve both resource balances.");
+                        if (Destination.destination == TravelDestination.HiddenCavern)
+                            Check(!travel.ShowsDestination(TravelDestination.HiddenCavern), "Returning home restored the cleared cave route.");
                         if (Destination.destination == TravelDestination.Tribulation)
                         {
                             Check(arena.Resources.TribulationUnlocked && arena.Resources.FortuneSpent == 12,
@@ -580,10 +633,12 @@ namespace SlashDemo.Editor
                         bloodSaber.SendMessage("Tick", .75f);
                         bloodSaber.TakeHit(100000, Vector2.zero, 0);
                         Check(!bloodSaber.Alive && travel.Portal != null
-                            && travel.ShowsDestination(TravelDestination.Tribulation)
-                            && !travel.CanSelectDestination(TravelDestination.Tribulation)
+                            && !travel.ShowsDestination(TravelDestination.Tribulation)
                             && fortunes.TribulationFortuneSpent == 0,
-                            "Defeating Blood Saber did not show the locked route with a fresh spending counter.");
+                            "Blood Saber victory did not close the route list and reset the tribulation spending counter.");
+                        travel.ReturnHome();
+                        Check(travel.ShowsDestination(TravelDestination.Tribulation) && !travel.CanSelectDestination(TravelDestination.Tribulation),
+                            "The locked tribulation route did not return at home.");
                         Check(fortunes.FortunePoints == expectedFortune && fortunes.FortuneSpent == 12 && fortunes.ServiceVisits == oldVisits,
                             "Resetting tribulation spending changed the fortune balance or service progress.");
                         Check(fortunes.TryChangeFortunePoints(-11) && fortunes.TribulationFortuneSpent == 11
@@ -667,8 +722,18 @@ namespace SlashDemo.Editor
                         break;
                     case 43:
                         Check(travel.TryOpenPortal(), "Victory portal did not reopen travel.");
-                        travel.SelectDestination(TravelDestination.FinalBattle);
-                        CheckFinalBoss(arena);
+                        var finalExit = travel.Portal;
+                        foreach (TravelDestination destination in Enum.GetValues(typeof(TravelDestination)))
+                        {
+                            Check(!travel.ShowsDestination(destination) && !travel.CanSelectDestination(destination),
+                                "The Blood Saber victory picker offered " + destination);
+                            travel.SelectDestination(destination);
+                            Check(travel.Current == TravelDestination.FinalBattle && travel.Portal == finalExit && travel.IsSelectionOpen,
+                                "Selecting a destination left the final arena.");
+                        }
+                        travel.CancelSelection();
+                        Check(!travel.IsSelectionOpen && !arena.Paused && travel.Portal == finalExit,
+                            "Closing the empty victory picker did not resume play.");
                         SessionState.SetBool(Pending, false);
                         InputSystem.onBeforeUpdate -= InjectGameplayInput;
                         InputSystem.RemoveDevice(mouse);
@@ -2255,6 +2320,9 @@ namespace SlashDemo.Editor
                     break;
                 case TravelDestination.Wilderness:
                     route = new[] { entry, new Vector2(800, 740), new Vector2(800, 520), new Vector2(800, 270) };
+                    break;
+                case TravelDestination.HiddenCavern:
+                    route = new[] { entry, new Vector2(780, 665), new Vector2(804, 510), new Vector2(900, 240) };
                     break;
                 case TravelDestination.Tribulation:
                     route = new[] { entry, new Vector2(765, 610), TravelMaps.TribulationCenter };

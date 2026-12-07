@@ -5,15 +5,22 @@ namespace SlashDemo
 {
     sealed class EnemyCodexEntry
     {
-        public readonly string Name, Location, PortraitResource;
+        public readonly string Name, Location, PortraitResource, Overview;
+        public readonly AlchemyEntry? FirstClearReward;
         public readonly IReadOnlyList<(string Name, string Effect)> Skills;
 
         public EnemyCodexEntry(string name, string location, string portraitResource,
             params (string Name, string Effect)[] skills)
+            : this(name, location, portraitResource, null, null, skills) { }
+
+        public EnemyCodexEntry(string name, string location, string portraitResource, string overview,
+            AlchemyEntry? firstClearReward, params (string Name, string Effect)[] skills)
         {
             Name = name;
             Location = location;
             PortraitResource = portraitResource;
+            Overview = overview;
+            FirstClearReward = firstClearReward;
             Skills = Array.AsReadOnly(skills);
         }
     }
@@ -34,6 +41,15 @@ namespace SlashDemo
             new EnemyCodexEntry("山魈猿妖", "山野", ApeDemon.ArtResource,
                 ("长臂横扫", "摆臂蓄力后横扫身前扇形区域。"),
                 ("跃起砸地", "以红圈预警落点，跃起后砸向地面，对落点周围造成范围伤害。")),
+            new EnemyCodexEntry(FoxDemon.DisplayName, TravelMaps.Get(TravelDestination.HiddenCavern).title, FoxDemon.ArtResource,
+                $"三条命的气血依次为 {FoxDemon.FirstLifeHealth}、{FoxDemon.SecondLifeHealth}、{FoxDemon.ThirdLifeHealth}。换命后伤害和移速提高，部分技能施放更快。",
+                TreasureCatalog.ThreeTailPendant,
+                ("狐步掠侧", "第一命起。最远可从 7.8 个场景单位外起跳，远距离优先向前跃进，近距离可斜向掠侧。落地后朝起跳前锁定的位置挥爪。冷却 2 秒，其他技能可施放时优先使用其他技能。"),
+                ("寻踪狐印", "第一命起。短暂蓄力后朝锁定方向掷出一团狐火，随即快速收回。去程和回程各可命中一次，回程伤害更高。换命后飞得更远、更快。"),
+                ("幻尾换形", "第一命起。本体换位，两道狐影从分散的站位与本体一同挥爪。每道狐影命中时造成相当于本体本次攻击 50% 的伤害。脚下带金印的是本体。"),
+                ("伏尾反击", $"第一命起。伏低时亮起护盾，最多持续 {FoxCombat.FeintDuration:0.0} 秒。抵消受到的第一击并以大范围爪击反击。第二命起，攻击者还会混乱 3 秒，移动键 W/S、A/D 分别互换。"),
+                ("衔焰归尾", $"第二命起。可在任意距离起手，召出三簇绕身旋转的狐火，持续 {FoxCombat.OrbitDuration:0.0} 秒。环绕期间赤狐仍能施放其他技能，也能带着狐火缓步追击。碰到任意一簇都会受伤。狐火消失后开始计算 {FoxCombat.OrbitCooldown:0.#} 秒冷却。"),
+                ("换命火环", $"换命时重置所有技能的冷却，并预警后释放一圈向外扩散的狐火，每次最多命中一次。一命转二命时，火环半径为 {FoxCombat.FirstRebirthRingRadius:0.#}。二命转三命时，半径扩大至 {FoxCombat.FinalRebirthRingRadius:0.#}。")),
 
             new EnemyCodexEntry("体修", "升仙台", CultivatorArt + "BodyCultivator-v1",
                 ("铁骨（被动）", "常驻减伤 15%。"),

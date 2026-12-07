@@ -24,6 +24,7 @@ namespace SlashDemo
         public bool TribulationUnlocked => TribulationFortuneSpent >= TribulationUnlockSpend;
         internal bool FoundationTribulationCleared { get; set; }
         internal bool BloodSaberDefeated { get; private set; }
+        internal bool ThreeTailFoxDefeated { get; set; }
         internal CultivationRealm? LastScriptureLibraryRealm { get; set; }
         internal ScriptureStudy Scripture { get; } = new ScriptureStudy();
         public int ServiceVisits { get; private set; }
@@ -123,7 +124,7 @@ namespace SlashDemo
             FortunePoints = StartingFortunePoints;
             FortuneSpent = ServiceVisits = 0;
             tribulationSpendingBaseline = 0;
-            FoundationTribulationCleared = BloodSaberDefeated = false;
+            FoundationTribulationCleared = BloodSaberDefeated = ThreeTailFoxDefeated = false;
             LastScriptureLibraryRealm = null;
             Scripture.Reset();
             ServicesUnlocked = FinalBattleEnteredOnExhaustion = false;

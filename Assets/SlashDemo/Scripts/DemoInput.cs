@@ -6,16 +6,17 @@ namespace SlashDemo
     // Uses the project's already enabled Input System; no project input setting changes.
     public static class DemoInput
     {
-        public static Vector2 Move
+        public static Vector2 Move => ReadMove(false);
+
+        internal static Vector2 ReadMove(bool swapWasd)
         {
-            get
-            {
-                var k = Keyboard.current;
-                if (k == null) return Vector2.zero;
-                return Vector2.ClampMagnitude(new Vector2(
-                    ((k.dKey.isPressed || k.rightArrowKey.isPressed) ? 1 : 0) - ((k.aKey.isPressed || k.leftArrowKey.isPressed) ? 1 : 0),
-                    ((k.wKey.isPressed || k.upArrowKey.isPressed) ? 1 : 0) - ((k.sKey.isPressed || k.downArrowKey.isPressed) ? 1 : 0)), 1);
-            }
+            var keyboard = Keyboard.current;
+            if (keyboard == null) return Vector2.zero;
+            bool right = (swapWasd ? keyboard.aKey : keyboard.dKey).isPressed || keyboard.rightArrowKey.isPressed;
+            bool left = (swapWasd ? keyboard.dKey : keyboard.aKey).isPressed || keyboard.leftArrowKey.isPressed;
+            bool up = (swapWasd ? keyboard.sKey : keyboard.wKey).isPressed || keyboard.upArrowKey.isPressed;
+            bool down = (swapWasd ? keyboard.wKey : keyboard.sKey).isPressed || keyboard.downArrowKey.isPressed;
+            return Vector2.ClampMagnitude(new Vector2((right ? 1 : 0) - (left ? 1 : 0), (up ? 1 : 0) - (down ? 1 : 0)), 1);
         }
         public static bool AttackHeld => Mouse.current != null && Mouse.current.leftButton.isPressed;
         public static bool AttackPressed => Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame;
