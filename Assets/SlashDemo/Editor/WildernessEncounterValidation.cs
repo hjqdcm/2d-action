@@ -148,10 +148,22 @@ namespace SlashDemo.Editor
                         Advance(9); break;
                     case 9:
                         Check(arena.CombatTime == combatAtClear, "Battle time advanced while choosing a drop.");
-                        Check(arena.Travel.TryClaimLoot(0), "Snake clear did not grant a pill choice.");
+                        const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance
+                            | System.Reflection.BindingFlags.NonPublic;
+                        var pills = (System.Collections.IDictionary)typeof(GameResources)
+                            .GetProperty("Pills", fields).GetValue(arena.Resources);
+                        int pillCount = pills.Count;
+                        int stones = arena.Resources.SpiritStones;
+                        var travel = arena.Travel;
+                        Check(travel.TrySkipLoot() && !travel.IsLootChoiceOpen && !arena.Paused
+                            && !travel.TryClaimLoot(0) && !travel.TrySkipLoot(),
+                            "Skipping the last wilderness reward must close the panel exactly once.");
+                        Check(travel.Portal != null && pills.Count == pillCount && arena.Resources.SpiritStones == stones,
+                            "Skipping a pill must retain the exit and paid stones without awarding an item.");
+                        Debug.Log("WILDERNESS_LOOT_SKIP_PASS: pill skipped, stones retained, portal present.");
                         Advance(5, .8); break;
                     case 5:
-                        Check(arena.CombatTime == combatAtClear, "Battle time advanced between claiming loot and leaving the cleared map.");
+                        Check(arena.CombatTime == combatAtClear, "Battle time advanced between skipping loot and leaving the cleared map.");
                         Check(arena.Travel.ActiveMap.GetComponentsInChildren<SlashEnemy>().Length == 0, "Snake respawned in cleared map.");
                         arena.TogglePause(); arena.ReturnHome();
                         Check(arena.Enemies.Count == 3, "Manor dummies missing.");

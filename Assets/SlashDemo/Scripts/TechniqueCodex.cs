@@ -83,8 +83,15 @@ namespace SlashDemo
 
         public bool Equip(TechniqueDefinition technique)
         {
-            if (!IsOpen || IsAlchemyOpen || IsScriptureOpen || !NearTable) return false;
-            return arena.Player.EquipTechnique(technique, true);
+            if (!IsOpen || IsAlchemyOpen || !NearTable) return false;
+            var player = arena.Player;
+            if (!IsScriptureOpen) return player.EquipTechnique(technique, true);
+
+            var resources = arena.Resources;
+            if (resources.ScriptureTechniqueSwitchUsed || player.Technique == technique
+                || !player.EquipTechnique(technique, true)) return false;
+            resources.ScriptureTechniqueSwitchUsed = true;
+            return true;
         }
 
         public bool ChooseScripture(CultivationRealm realm, int option)

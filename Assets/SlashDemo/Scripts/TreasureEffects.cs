@@ -71,11 +71,18 @@ namespace SlashDemo
         public bool Has(TreasureTrigger trigger) => Stacks(trigger) > 0;
         public bool Invulnerable => Now < lethalUntil;
 
-        public void Equip(AlchemyEntry entry)
+        public void Equip(AlchemyEntry entry) => ChangeCopies(entry, 1);
+
+        public void Unequip(AlchemyEntry entry) => ChangeCopies(entry, -1);
+
+        void ChangeCopies(AlchemyEntry entry, int count)
         {
             var definition = TreasureCatalog.Definition(entry);
-            foreach (var change in definition.Stats) stats[(int)change.Stat] += change.Amount;
-            if (definition.Trigger != TreasureTrigger.None) triggers[definition.Trigger] = Stacks(definition.Trigger) + 1;
+            foreach (var change in definition.Stats) stats[(int)change.Stat] += change.Amount * count;
+            if (definition.Trigger == TreasureTrigger.None) return;
+            int remaining = Stacks(definition.Trigger) + count;
+            if (remaining > 0) triggers[definition.Trigger] = remaining;
+            else triggers.Remove(definition.Trigger);
         }
 
         public TreasureAttack BeginAttack(PlayerAttackKind kind, int firstDamage, bool fullHeavy = false,

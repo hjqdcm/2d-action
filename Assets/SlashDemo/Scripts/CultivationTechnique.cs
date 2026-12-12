@@ -123,9 +123,11 @@ namespace SlashDemo
             highestRealm = realm;
         }
 
+        internal void ClearSelections() => Array.Clear(selected, 0, selected.Length);
+
         internal void Reset()
         {
-            Array.Clear(selected, 0, selected.Length);
+            ClearSelections();
             highestRealm = CultivationRealm.QiRefining;
             Resets = 0;
         }

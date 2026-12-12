@@ -129,6 +129,9 @@ namespace SlashDemo
         static readonly string[] CharacterPageNames = { "功法", "属性", "物品" };
         GUIStyle small, health, damage, status, travelTitle, travelButton;
         GUIStyle routeTitle, routeBalanceValue, pricedButtonTitle, scriptureResetLabel;
+        GUIStyle plazaDialogueText;
+        Vector2 plazaPillScroll;
+        Vector2 plazaTreasureScroll;
         const string SpiritStoneIcon = "SlashDemo/SpiritStoneIcon";
         const string FortunePointIcon = "SlashDemo/FortunePointIcon";
         const string SpiritStoneDescription = "修仙界通用货币，常用于交易丹药、法宝等修炼物资。";
@@ -203,6 +206,7 @@ namespace SlashDemo
             travelButton = new GUIStyle(GUI.skin.button) { font = font, fontSize = 20 };
             travelButton.normal.textColor = Ink;
             codexBody = new GUIStyle(small) { fontSize = 17, wordWrap = true };
+            plazaDialogueText = new GUIStyle(codexBody) { fontSize = 19, alignment = TextAnchor.UpperLeft };
             codexHeading = new GUIStyle(codexBody) { fontSize = 22, fontStyle = FontStyle.Bold };
             alchemyDescription = new GUIStyle(codexBody) {
                 fontSize = 16, alignment = TextAnchor.UpperLeft, padding = new RectOffset()
@@ -366,30 +370,19 @@ namespace SlashDemo
                 else if (arena.Travel?.Current == TravelDestination.HiddenCavern && opponent.TryGetComponent<FoxDemon>(out var fox))
                     DrawFoxBossStatus(width, fightStatusTop, scale, opponent, fox);
             }
-            if (arena.Travel != null && arena.Travel.ShowPortalPrompt)
-            {
-                var prompt = new Rect(width / 2 - 175, height / 2 + 80, 350, 50);
-                DrawFrame(prompt);
-                Label(prompt, "F 开启传送阵", status, Ink);
-            }
-            if (arena.Travel != null && arena.Travel.ShowTreatmentPrompt)
-            {
-                var prompt = new Rect(width / 2 - 175, height / 2 + 80, 350, 50);
-                DrawFrame(prompt);
-                Label(prompt, "F  床边疗伤", status, Ink);
-            }
-            if (arena.Travel != null && arena.Travel.ShowTribulationPrompt)
-            {
-                var prompt = new Rect(width / 2 - 175, height / 2 + 80, 350, 50);
-                DrawFrame(prompt);
-                Label(prompt, "F 开始渡劫", status, Ink);
-            }
-            if (arena.Travel != null && arena.Travel.ShowShopPrompt)
-            {
-                var prompt = new Rect(width / 2 - 175, height / 2 + 80, 350, 50);
-                DrawFrame(prompt);
-                Label(prompt, "F  购买", status, Ink);
-            }
+            var travel = arena.Travel;
+            if (travel != null && travel.ShowPortalPrompt)
+                DrawInteractionPrompt(width, height, "F 开启传送阵");
+            if (travel?.NearbyPlazaNpc != null)
+                DrawInteractionPrompt(width, height, "F  交谈");
+            float plazaNoticeTop = DrawPlazaStatus(width, fightStatusTop);
+            DrawPlazaBattleStatus(width, plazaNoticeTop);
+            if (travel != null && travel.ShowTreatmentPrompt)
+                DrawInteractionPrompt(width, height, "F  床边疗伤");
+            if (travel != null && travel.ShowTribulationPrompt)
+                DrawInteractionPrompt(width, height, "F 开始渡劫");
+            if (travel != null && travel.ShowShopPrompt)
+                DrawInteractionPrompt(width, height, "F  购买");
             if (arena.Codex != null && arena.Codex.ShowPrompt)
             {
                 var prompt = new Rect(width / 2 - 175, height / 2 - 25, 350, 50);
@@ -435,9 +428,172 @@ namespace SlashDemo
             else if (arena.Travel != null && arena.Travel.IsTribulationDecisionOpen) DrawTribulationDecision(width, height);
             else if (arena.Travel != null && arena.Travel.IsTreatmentOpen) DrawTreatmentDecision(width, height);
             else if (arena.Travel != null && arena.Travel.IsShopOpen) DrawShop(width, height);
+            else if (arena.Travel != null && arena.Travel.IsPlazaDialogueOpen) DrawPlazaDialogue(width, height);
             else if (arena.PauseMenuOpen) DrawPauseMenu(width, height);
             else if (arena.Travel != null && arena.Travel.IsSelectionOpen) DrawTravelSelection(width, height);
             GUI.matrix = previous;
+        }
+
+        void DrawInteractionPrompt(float width, float height, string text)
+        {
+            var prompt = new Rect(width / 2 - 175, height / 2 + 80, 350, 50);
+            DrawFrame(prompt);
+            Label(prompt, text, status, Ink);
+        }
+
+        float DrawPlazaStatus(float width, float top)
+        {
+            var plaza = arena.Travel?.Plaza;
+            if (plaza == null) return 25;
+            if (arena.Paused || arena.Defeated) return top;
+
+            var progress = new Rect(width / 2 - 157, top, 314, 38);
+            DrawFrame(progress);
+            string state = plaza.Visitor.Completed ? "传送阵已开启" : "待处理事件";
+            Label(progress, "宗门广场 · " + state, status, Ink);
+            return progress.yMax + 6;
+        }
+
+        void DrawPlazaBattleStatus(float width, float y)
+        {
+            foreach (var entry in arena.Resources.PlazaBattle.Notices(arena.CombatTime))
+            {
+                var notice = new Rect(width / 2 - 202, y, 404, 29);
+                DrawFrame(notice);
+                Label(notice, entry.Text, status, entry.Harmful ? Cinnabar : Jade);
+                y += 33;
+            }
+        }
+
+        void DrawPlazaDialogue(float width, float height)
+        {
+            int previousDepth = GUI.depth;
+            GUI.depth = -30;
+            Box(new Rect(0, 0, width, height), new Color(.08f, .12f, .10f, .72f));
+            var panel = new Rect(width / 2 - 449, height / 2 - 293, 898, 586);
+            Box(panel, new Color(.88f, .83f, .70f, .98f));
+            DrawFrame(panel);
+            var travel = arena.Travel;
+            var plaza = travel.Plaza;
+            var npc = plaza.Speaker;
+            var portrait = new Rect(panel.x + 22, panel.y + 24, 305, panel.height - 48);
+            Box(portrait, new Color(.58f, .63f, .56f, .34f));
+            Outline(portrait, Bronze);
+            GUI.DrawTexture(new Rect(portrait.x + 8, portrait.y + 5, portrait.width - 16, portrait.height - 10),
+                npc.Portrait.texture, ScaleMode.ScaleToFit);
+            float left = portrait.xMax + 30;
+            float bodyWidth = panel.xMax - left - 28;
+            Label(new Rect(left, panel.y + 32, bodyWidth, 24), npc.Story.Npc, small, Jade);
+            Label(new Rect(left, panel.y + 61, bodyWidth, 44), npc.Story.Title, routeTitle, Ink);
+            Label(new Rect(left, panel.y + 117, bodyWidth, 118), plaza.Result ?? plaza.Text, plazaDialogueText, Ink);
+            var footer = new Rect(left, panel.yMax - 63, bodyWidth, 38);
+
+            if (plaza.Result != null)
+            {
+                if (GUI.Button(footer, "返回广场 · 传送阵已开启", travelButton)) travel.ConfirmPlazaResult();
+            }
+            else if (plaza.NeedsUnavailableExit(arena))
+            {
+                Label(new Rect(left, panel.y + 256, bodyWidth, 48), "当前条件无法继续这个事件。", small, Ink);
+                if (GUI.Button(footer, "说明情况，告辞", travelButton)) travel.TryLeaveUnavailablePlazaEvent();
+            }
+            else if (plaza.ChoosingPill)
+            {
+                DrawPlazaPillPicker(new Rect(left, panel.y + 251, bodyWidth, 263), travel);
+                if (GUI.Button(footer, "返回选项", travelButton)) travel.BackFromPlazaDialogue();
+            }
+            else if (plaza.ChoosingTreasure)
+            {
+                DrawPlazaTreasurePicker(new Rect(left, panel.y + 225, bodyWidth, 290), travel);
+                if (GUI.Button(footer, "返回", travelButton))
+                {
+                    plazaTreasureScroll = Vector2.zero;
+                    travel.BackFromPlazaDialogue();
+                }
+            }
+            else
+            {
+                for (int i = 0; i < plaza.Options.Count; i++)
+                {
+                    var option = plaza.Options[i];
+                    string unavailable = SectPlazaVisit.Unavailable(option, arena);
+                    var row = new Rect(left, panel.y + 252 + i * 83, bodyWidth, 73);
+                    string detail = unavailable == null ? option.Detail : option.Detail + "\n" + unavailable;
+                    if (DrawPlazaOption(row, option.Name, detail, unavailable == null))
+                    {
+                        plazaPillScroll = Vector2.zero;
+                        plazaTreasureScroll = Vector2.zero;
+                        travel.TryChoosePlazaOption(i);
+                        break;
+                    }
+                }
+                if (plaza.CanLeaveDialogue && GUI.Button(footer, "稍后再谈", travelButton)) travel.BackFromPlazaDialogue();
+            }
+            GUI.depth = previousDepth;
+        }
+
+        bool DrawPlazaOption(Rect row, string title, string detail, bool available)
+        {
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && available;
+            bool pressed = GUI.Button(row, GUIContent.none, GUIStyle.none);
+            GUI.enabled = enabled;
+            bool hovered = available && row.Contains(Event.current.mousePosition);
+            Box(row, hovered ? new Color(.58f, .73f, .63f, .62f) : new Color(.98f, .95f, .83f, .48f));
+            Outline(row, hovered ? Jade : Bronze);
+            Label(new Rect(row.x + 14, row.y + 7, row.width - 28, 26), title, codexHeading, available ? Ink : Muted);
+            Label(new Rect(row.x + 14, row.y + 36, row.width - 28, row.height - 39), detail,
+                buffTooltipBody, available ? Ink : Cinnabar);
+            return pressed;
+        }
+
+        void DrawPlazaPillPicker(Rect viewport, SceneTravel travel)
+        {
+            var resources = arena.Resources;
+            var plaza = travel.Plaza;
+            var choices = plaza.PillChoices;
+            const float rowHeight = 64;
+            float contentWidth = viewport.width - 18;
+            plazaPillScroll = GUI.BeginScrollView(viewport, plazaPillScroll,
+                new Rect(0, 0, contentWidth, choices.Count * rowHeight));
+            for (int index = 0; index < choices.Count; index++)
+            {
+                var pill = choices[index];
+                if (!resources.Pills.TryGetValue(pill, out int count)) continue;
+                if (DrawPlazaOption(new Rect(0, index * rowHeight, contentWidth, rowHeight - 5),
+                    $"{pill.Name} × {count}", plaza.PillAction, available: true))
+                {
+                    travel.TryOfferPlazaPill(pill);
+                    break;
+                }
+            }
+            GUI.EndScrollView();
+        }
+
+        void DrawPlazaTreasurePicker(Rect area, SceneTravel travel)
+        {
+            var plaza = travel.Plaza;
+            bool reward = plaza.PickingReward;
+            Label(new Rect(area.x, area.y, area.width, 30), reward ? "选一件领取" : "选一件交出", codexHeading, Ink);
+            var viewport = new Rect(area.x, area.y + 35, area.width, area.height - 35);
+            var choices = plaza.TreasureChoices;
+            const float rowHeight = 90;
+            float contentWidth = viewport.width - 18;
+            plazaTreasureScroll = GUI.BeginScrollView(viewport, plazaTreasureScroll,
+                new Rect(0, 0, contentWidth, choices.Count * rowHeight));
+            for (int i = 0; i < choices.Count; i++)
+            {
+                var item = choices[i];
+                string detail = plaza.SellingTreasure ? $"出售可得 {plaza.TreasureSalePrice(item)} 灵石\n{item.Effect}" : item.Effect;
+                string title = item.Name + " · " + AlchemyQualityNames[(int)item.Quality];
+                if (!reward && arena.Resources.Treasures.TryGetValue(item, out int count)) title += $" ×{count}";
+                if (DrawPlazaOption(new Rect(0, i * rowHeight, contentWidth, rowHeight - 6), title, detail, available: true))
+                {
+                    if (travel.TryChoosePlazaTreasure(item)) plazaTreasureScroll = Vector2.zero;
+                    break;
+                }
+            }
+            GUI.EndScrollView();
         }
 
         bool TryGetHeavyChargeBarRect(float scale, out Rect rect)
@@ -890,7 +1046,7 @@ namespace SlashDemo
         void DrawCharacterAttributes(Rect panel)
         {
             const float rowHeight = 38, headingHeight = 38, gap = 16;
-            const int rowsPerColumn = 11;
+            const int rowsPerColumn = 12;
             var viewport = new Rect(panel.x + 28, panel.y + 99, panel.width - 56, panel.height - 127);
             float width = viewport.width - 20;
             float columnWidth = (width - gap) / 2;
@@ -921,7 +1077,7 @@ namespace SlashDemo
             DrawAttributeRow(ref row, "最大生命", player.EffectiveMaxHealth.ToString());
             float ironReduction = player.IronBodyActive ? player.IronBodyDamageReduction : 0;
             DrawAttributeRow(ref row, "受到伤害减免", $"{(1 - (1 - ironReduction) * (1 - player.AlchemyDamageReduction)):P0}");
-            DrawAttributeRow(ref row, "受到的治疗量加成", $"+{player.AlchemyBonus(AlchemyStat.Healing):P0}");
+            DrawAttributeRow(ref row, "受到的治疗量加成", SignedPercent(player.AlchemyBonus(AlchemyStat.Healing)));
             DrawAttributeRow(ref row, "受到的持续伤害减免", $"{player.AlchemyReduction(AlchemyStat.DotReduction):P0}");
             DrawAttributeRow(ref row, "受击硬直时间缩短", $"{player.AlchemyReduction(AlchemyStat.HitRecovery):P0}");
             DrawAttributeRow(ref row, "移动速度", $"{player.WalkingSpeed:0.##} 单位/秒");
@@ -935,16 +1091,17 @@ namespace SlashDemo
             Label(new Rect(row.x + 12, 0, row.width - 24, headingHeight), "攻击与暴击", codexHeading, Ink);
             DrawAttributeRow(ref row, "造成的伤害加成", $"+{player.AlchemyDamageBonus:P0}");
             float normalDamage = (1 + player.ComboDamageBonus) * (1 + player.AlchemyBonus(AlchemyStat.NormalDamage)) - 1;
-            DrawAttributeRow(ref row, "普攻伤害加成", $"+{normalDamage * 100:0.#}%");
+            DrawAttributeRow(ref row, "普攻伤害加成", SignedPercent(normalDamage));
             DrawAttributeRow(ref row, "普攻攻速加成", $"{(player.NormalAttackSpeedMultiplier - 1) * 100:+0.#;-0.#;0}%");
             DrawAttributeRow(ref row, "普攻判定距离加成", $"+{player.AlchemyBonus(AlchemyStat.NormalReach):P0}");
-            DrawAttributeRow(ref row, "重击伤害加成", $"+{player.AlchemyBonus(AlchemyStat.HeavyDamage):P0}");
+            DrawAttributeRow(ref row, "重击伤害加成", SignedPercent(player.AlchemyBonus(AlchemyStat.HeavyDamage)));
             DrawAttributeRow(ref row, "剑气伤害加成", $"+{player.AlchemyBonus(AlchemyStat.WaveDamage):P0}");
             DrawAttributeRow(ref row, "剑气飞行距离加成", $"+{player.AlchemyBonus(AlchemyStat.WaveDistance):P0}");
             DrawAttributeRow(ref row, "Q · 主动技能伤害加成", $"+{player.AlchemyBonus(AlchemyStat.TechniqueDamage):P0}");
             DrawAttributeRow(ref row, "R · 大招伤害加成", $"+{player.AlchemyBonus(AlchemyStat.UltimateDamage):P0}");
             DrawAttributeRow(ref row, "暴击率", $"{player.CriticalChance * 100:0.#}%");
             DrawAttributeRow(ref row, "暴击伤害", $"+{player.CriticalDamage * 100:0.#}%");
+            DrawAttributeRow(ref row, "吸血", $"{player.LifeStealRate * 100:0.#}%");
 
             if (effects.Count > 0)
             {
@@ -962,6 +1119,8 @@ namespace SlashDemo
             }
             GUI.EndScrollView();
         }
+
+        static string SignedPercent(float amount) => $"{amount * 100:+0.#;-0.#;0}%";
 
         void DrawAttributeRow(ref Rect row, string name, string value)
         {
@@ -1039,7 +1198,8 @@ namespace SlashDemo
             var study = arena.Resources.Scripture;
             Label(new Rect(panel.x + 28, panel.y + 20, 260, 37), "藏经阁", routeTitle, Ink);
             Label(new Rect(panel.x + 28, panel.y + 58, 440, 24), player.Technique.name + " · " + player.RealmDisplayName, codexBody, Jade);
-            Label(new Rect(panel.x + 28, panel.y + 89, 580, 26), "每境界二选一，改选已选分支消耗 1 次重置。", codexBody, Ink);
+            Label(new Rect(panel.x + 28, panel.y + 89, 770, 26),
+                "每境界二选一，改选消耗 1 次重置。切换功法将清空全部分支加点。", codexBody, Ink);
             var closeButton = new Rect(panel.xMax - 151, panel.y + 24, 123, 36);
             const float resetLabelWidth = 320;
             var resets = new Rect(closeButton.x - 18 - resetLabelWidth, closeButton.y, resetLabelWidth, closeButton.height);
@@ -1050,6 +1210,18 @@ namespace SlashDemo
                 GUI.depth = previousDepth;
                 return;
             }
+
+            bool switchUsed = arena.Resources.ScriptureTechniqueSwitchUsed;
+            var switchButton = new Rect(panel.xMax - 250, panel.y + 87, 222, 36);
+            Label(new Rect(switchButton.xMax - resetLabelWidth, panel.y + 58, resetLabelWidth, 24),
+                $"本局剩余功法切换次数 {(switchUsed ? 0 : 1)}", scriptureResetLabel, switchUsed ? Muted : Jade);
+            var nextTechnique = player.Technique == TechniqueCatalog.FlowingCloud
+                ? TechniqueCatalog.IronSword : TechniqueCatalog.FlowingCloud;
+            bool switchWasEnabled = GUI.enabled;
+            GUI.enabled = switchWasEnabled && !switchUsed;
+            bool switchPressed = GUI.Button(switchButton, switchUsed ? "本局已切换" : $"改修《{nextTechnique.name}》", travelButton);
+            GUI.enabled = switchWasEnabled;
+            if (switchPressed) arena.Codex.Equip(nextTechnique);
 
             const float rowHeight = 133, nameWidth = 116, gap = 14;
             float optionWidth = (panel.width - 56 - nameWidth - gap) / 2;
@@ -1109,6 +1281,8 @@ namespace SlashDemo
             Box(new Rect(panel.x + 252, panel.y + 128, 1, panel.height - 156), Bronze);
             var technique = TechniqueCatalog.All[Mathf.Clamp(codexIndex, 0, TechniqueCatalog.All.Count - 1)];
             bool selected = arena.Player.Technique == technique;
+            if (!selected)
+                Label(new Rect(panel.x + 28, panel.yMax - 219, 205, 30), "切换将清空分支加点", codexBody, Muted);
             if (GUI.Button(new Rect(panel.x + 28, panel.yMax - 184, 205, 46), selected ? "当前修习中" : "修习此功法", travelButton)
                 && !selected) arena.Codex.Equip(technique);
             DrawTechniqueDetails(new Rect(panel.x + 275, panel.y + 119, panel.width - 303, panel.height - 147),
@@ -1431,8 +1605,12 @@ namespace SlashDemo
             GUI.Button(new Rect(panel.x + 60, panel.y + 165, 320, 54), new GUIContent("保存", "暂未开放"), travelButton);
             GUI.Button(new Rect(panel.x + 60, panel.y + 240, 320, 54), new GUIContent("设置", "暂未开放"), travelButton);
             GUI.enabled = previousEnabled;
-            if (GUI.Button(new Rect(panel.x + 60, panel.y + 335, 320, 54), "返回家园", travelButton))
+            bool plazaPending = arena.Travel != null && arena.Travel.PlazaEventsPending;
+            GUI.enabled = previousEnabled && !plazaPending;
+            if (GUI.Button(new Rect(panel.x + 60, panel.y + 335, 320, 54),
+                new GUIContent(plazaPending ? "请先处理广场事件" : "返回家园"), travelButton))
                 arena.ReturnHome();
+            GUI.enabled = previousEnabled;
             GUI.depth = previousDepth;
         }
 
@@ -1441,23 +1619,36 @@ namespace SlashDemo
             int previousDepth = GUI.depth;
             GUI.depth = -30;
             Box(new Rect(0, 0, width, height), new Color(.08f, .12f, .10f, .70f));
-            const float margin = 24, gap = 16, foxCardWidth = 460, panelHeight = 464;
+            const float margin = 24, gap = 16, exclusiveCardWidth = 460, panelHeight = 520;
             var travel = arena.Travel;
             bool foxReward = travel.Current == TravelDestination.HiddenCavern;
+            bool bloodSaberReward = travel.Current == TravelDestination.FinalBattle;
             bool challengeReward = travel.Current == TravelDestination.AscensionPlatform;
-            float panelWidth = foxReward ? foxCardWidth + 2 * margin : 1020;
+            float panelWidth = foxReward || bloodSaberReward ? exclusiveCardWidth + 2 * margin : 1020;
             var panel = new Rect((width - panelWidth) * .5f, (height - panelHeight) * .5f, panelWidth, panelHeight);
             Box(panel, new Color(.88f, .83f, .70f, .98f));
             DrawFrame(panel);
 
-            Label(new Rect(panel.x, panel.y + 18, panel.width, 42),
-                foxReward ? "山洞首胜" : challengeReward ? "升仙台结算 · 选择法宝" : "山野通关 · 选择丹药", travelTitle, Ink);
+            string title = travel.Current switch
+            {
+                TravelDestination.HiddenCavern => "山洞首胜",
+                TravelDestination.FinalBattle => "血刀首胜",
+                TravelDestination.AscensionPlatform => "升仙台结算 · 选择法宝",
+                _ => "山野通关 · 选择丹药"
+            };
+            Label(new Rect(panel.x, panel.y + 18, panel.width, 42), title, travelTitle, Ink);
             int total = travel.ChallengeCompletedRounds;
             var details = new Rect(panel.x, panel.y + 63, panel.width, 30);
-            if (foxReward)
-                Label(details, "三尾赤狐 · 专属法宝", status, Jade);
+            if (foxReward || bloodSaberReward)
+            {
+                string bossName = foxReward ? "三尾赤狐" : "血刀邪修";
+                DrawResourceAmount(details, SpiritStoneIcon, $"{bossName} · 专属法宝 · 灵石 +{travel.LootSpiritStones}",
+                    status, Jade, 28);
+            }
             else if (challengeReward)
-                Label(details, $"胜利 {total} 场 · 法宝 {total - travel.RemainingLootChoices + 1} / {total} · 三选一", status, Jade);
+                DrawResourceAmount(details, SpiritStoneIcon,
+                    $"本轮灵石 +{travel.LootSpiritStones} · 胜利 {total} 场 · 法宝 {total - travel.RemainingLootChoices + 1} / {total} · 三选一",
+                    status, Jade, 28);
             else
                 DrawResourceAmount(details, SpiritStoneIcon, $"+{travel.LootSpiritStones} · 丹药三选一", status, Jade, 28);
 
@@ -1478,9 +1669,14 @@ namespace SlashDemo
                 if (GUI.Button(new Rect(card.x + 16, card.yMax - 52, card.width - 32, 38), "领取", travelButton))
                 {
                     travel.TryClaimLoot(i);
-                    break;
+                    GUI.depth = previousDepth;
+                    return;
                 }
             }
+            const float skipWidth = 132, skipHeight = 40;
+            var skipButton = new Rect(panel.xMax - margin - skipWidth, panel.yMax - margin - skipHeight,
+                skipWidth, skipHeight);
+            if (GUI.Button(skipButton, "跳过", travelButton)) travel.TrySkipLoot();
             GUI.depth = previousDepth;
         }
 
@@ -1514,6 +1710,8 @@ namespace SlashDemo
                 if (GUI.Button(new Rect(panel.center.x - 120, panel.y + 189, 240, 50), "领取法宝", travelButton))
                     travel.ResolveChallenge(false);
             }
+            DrawResourceAmount(new Rect(panel.x, panel.y + 246, panel.width, 27), SpiritStoneIcon,
+                $"待结算 {travel.ChallengePendingSpiritStones}", status, Jade, 22);
             GUI.depth = previousDepth;
         }
 
@@ -1617,27 +1815,16 @@ namespace SlashDemo
             int previousDepth = GUI.depth;
             GUI.depth = -30;
             Box(new Rect(0, 0, width, height), new Color(0.08f, 0.12f, 0.10f, 0.65f));
-            const float margin = 30, maxCardWidth = 270, gap = 15;
+            const int columns = 5;
+            const float margin = 30, maxCardWidth = 270, cardHeight = 232, gap = 15, headerHeight = 96;
             var travel = arena.Travel;
-            int choiceCount = 0;
-            foreach (var choice in TravelMaps.Choices)
-                if (travel.ShowsDestination(choice.destination)) choiceCount++;
-            if (choiceCount == 0)
-            {
-                var emptyPanel = new Rect(width / 2 - 220, height / 2 - 136, 440, 272);
-                Box(emptyPanel, new Color(.88f, .83f, .70f, .96f));
-                DrawFrame(emptyPanel);
-                Label(new Rect(emptyPanel.x, emptyPanel.y + 20, emptyPanel.width, 48), "选择去处", travelTitle, Ink);
-                Label(new Rect(emptyPanel.x, emptyPanel.y + 96, emptyPanel.width, 32), "暂无可前往的地点", status, Ink);
-                if (GUI.Button(new Rect(emptyPanel.center.x - 99, emptyPanel.y + 180, 198, 44), "关闭", travelButton))
-                    travel.CancelSelection();
-                GUI.depth = previousDepth;
-                return;
-            }
-            float fixedWidth = margin * 2 + gap * (choiceCount - 1);
-            float cardWidth = Mathf.Min(maxCardWidth, (width - 48 - fixedWidth) / choiceCount);
-            float panelWidth = fixedWidth + cardWidth * choiceCount;
-            const float panelHeight = 460;
+            var choices = TravelMaps.Choices;
+            int rowCount = (choices.Length + columns - 1) / columns;
+            float fixedWidth = margin * 2 + gap * (columns - 1);
+            float cardWidth = Mathf.Min(maxCardWidth, (width - 48 - fixedWidth) / columns);
+            float panelWidth = fixedWidth + cardWidth * columns;
+            float cardsBottom = headerHeight + rowCount * cardHeight + (rowCount - 1) * gap;
+            float panelHeight = cardsBottom + 94;
             var panel = new Rect((width - panelWidth) / 2, (height - panelHeight) / 2, panelWidth, panelHeight);
             // Give the choice panel a legible backing while the two HUD frames stay translucent.
             Box(panel, new Color(0.88f, 0.83f, 0.70f, 0.96f));
@@ -1658,26 +1845,26 @@ namespace SlashDemo
             DrawResourceAmount(new Rect(balanceCard.x + 62, balanceCard.y, balanceCard.width - 74, balanceCard.height),
                 FortunePointIcon, balance, routeBalanceValue, balanceColor, 44);
 
-            int i = 0;
-            foreach (var choice in TravelMaps.Choices)
+            for (int i = 0; i < choices.Length; i++)
             {
-                if (!travel.ShowsDestination(choice.destination)) continue;
-                var card = new Rect(panel.x + margin + i++ * (cardWidth + gap), panel.y + 96, cardWidth, 250);
+                var choice = choices[i];
+                int row = i / columns, column = i % columns;
+                int cardsInRow = Mathf.Min(columns, choices.Length - row * columns);
+                float rowWidth = cardsInRow * cardWidth + (cardsInRow - 1) * gap;
+                var card = new Rect(panel.center.x - rowWidth / 2 + column * (cardWidth + gap),
+                    panel.y + headerHeight + row * (cardHeight + gap), cardWidth, cardHeight);
                 DrawFrame(card);
                 float contentWidth = card.width - 24;
                 var thumbnail = Resources.Load<Texture2D>(choice.resource);
                 if (thumbnail != null)
-                    GUI.DrawTexture(new Rect(card.x + 12, card.y + 12, contentWidth, 164), thumbnail, ScaleMode.ScaleToFit);
+                    GUI.DrawTexture(new Rect(card.x + 12, card.y + 12, contentWidth, 148), thumbnail, ScaleMode.ScaleToFit);
                 bool usesServiceVisit = SceneTravel.UsesServiceVisit(choice.destination);
-                bool realmLocked = choice.destination == TravelDestination.ScriptureLibrary && !travel.CanVisitScriptureLibrary;
-                string cost = usesServiceVisit ? "共用次数 1" : SceneTravel.FortuneCost(choice.destination).ToString();
-                if (choice.destination == TravelDestination.Tribulation && !resources.TribulationUnlocked)
-                    cost = $"累计消耗 {resources.TribulationFortuneSpent}/{GameResources.TribulationUnlockSpend}";
-                if (realmLocked) cost = "突破境界后可再入";
+                string requirement = travel.GetDestinationUnlockRequirement(choice.destination);
+                string caption = requirement ?? (usesServiceVisit ? "共用次数 1" : SceneTravel.FortuneCost(choice.destination).ToString());
                 bool previousEnabled = GUI.enabled;
                 GUI.enabled = previousEnabled && travel.CanSelectDestination(choice.destination);
-                bool selected = DrawPricedButton(new Rect(card.x + 12, card.y + 184, contentWidth, 54), choice.title, cost,
-                    usesServiceVisit || realmLocked ? null : FortunePointIcon);
+                bool selected = DrawPricedButton(new Rect(card.x + 12, card.y + 166, contentWidth, 54), choice.title, caption,
+                    usesServiceVisit || requirement != null ? null : FortunePointIcon);
                 GUI.enabled = previousEnabled;
                 if (selected)
                 {
@@ -1687,11 +1874,15 @@ namespace SlashDemo
                 }
             }
             if (!string.IsNullOrEmpty(travel.Error))
-                Label(new Rect(panel.x + 20, panel.y + 346, panel.width - 40, 28), travel.Error, status, Cinnabar);
-            if (GUI.Button(new Rect(panel.center.x - 206, panel.y + 381, 198, 44), "暂不出发", travelButton))
+                Label(new Rect(panel.x + 20, panel.y + cardsBottom, panel.width - 40, 28), travel.Error, status, Cinnabar);
+            float footerY = panel.y + cardsBottom + 35;
+            if (GUI.Button(new Rect(panel.center.x - 206, footerY, 198, 44), "暂不出发", travelButton))
                 travel.CancelSelection();
-            if (GUI.Button(new Rect(panel.center.x + 8, panel.y + 381, 198, 44), "直接挑战关底 Boss", travelButton))
+            bool footerEnabled = GUI.enabled;
+            GUI.enabled = footerEnabled && travel.CanSelectDestination(TravelDestination.FinalBattle);
+            if (GUI.Button(new Rect(panel.center.x + 8, footerY, 198, 44), "直接挑战关底 Boss", travelButton))
                 travel.SelectDestination(TravelDestination.FinalBattle);
+            GUI.enabled = footerEnabled;
             GUI.depth = previousDepth;
         }
 

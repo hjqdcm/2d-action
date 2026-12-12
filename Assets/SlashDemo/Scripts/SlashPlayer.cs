@@ -112,7 +112,7 @@ namespace SlashDemo
         SlashTuningSettings.IronSwordSettings chargedIronSettings;
         CultivationRealm chargedIronRealm;
         bool ironHeavy, fullHeavyRelease;
-        float ironBodyLeft, ironCooldownLeft;
+        float ironBodyLeft, ironBodyDuration, ironCooldownLeft;
         public int GangQiStacks => HasIronSword && IsCharging ? IronSwordRules.Stacks(ChargeProgress) : 0;
         public int LastReleasedGangQi { get; private set; }
         public bool IronBodyActive => HasIronSword && ironBodyLeft > 0;
@@ -141,6 +141,7 @@ namespace SlashDemo
         internal void ApplyConfusion() => confusionUntil = Time.timeAsDouble + ConfusionDuration;
 
         internal float WalkingSpeed => moveSpeed * (1 + AlchemyBonus(AlchemyStat.Move)) * SealSlowRate
+            * (arena?.Resources.PlazaBattle.MoveMultiplier(arena.CombatTime) ?? 1)
             * (ComboStacks >= FlowingCloud.maxStacks && HasScripture(ScriptureArt.CloudMovement) ? 1.10f : 1);
         internal float HeavyChargeSpeed => (HasIronSword ? IronChargeSpeed : 1) * SealSlowRate;
         readonly PillEffects pillEffects = new PillEffects();
@@ -151,11 +152,17 @@ namespace SlashDemo
         int swingBaseDamage;
         bool treasureFinisherHit;
         readonly List<SlashEnemy> treasureBurstTargets = new List<SlashEnemy>();
-        public int EffectiveMaxHealth => Mathf.Max(1, Mathf.RoundToInt(maxHealth * (1 + treasureEffects[AlchemyStat.MaxHealth])));
-        internal float AlchemyBonus(AlchemyStat stat) => pillEffects[stat] + treasureEffects[stat];
+        public int EffectiveMaxHealth => Mathf.Max(1, Mathf.RoundToInt(maxHealth * (1 + treasureEffects[AlchemyStat.MaxHealth]))
+            + (arena?.Resources.PlazaRun.MaxHealthOffset ?? 0));
+        internal float AlchemyBonus(AlchemyStat stat) => pillEffects[stat] + treasureEffects[stat]
+            + (arena?.Resources.PlazaRun.Bonus(stat) ?? 0);
+        internal float LifeStealRate => AlchemyBonus(AlchemyStat.LifeSteal)
+            + (Health * 100L < (long)EffectiveMaxHealth * TreasureCatalog.LowHealthLifeStealThresholdPercent
+                ? AlchemyBonus(AlchemyStat.LowHealthLifeSteal) : 0);
         internal float AlchemyReduction(AlchemyStat stat) => Mathf.Min(.95f, AlchemyBonus(stat));
         internal float DashDistance => dashSpeed * dashDuration * (1 + AlchemyBonus(AlchemyStat.DashDistance));
-        internal float EffectiveDashCooldown => dashCooldown * (1 - AlchemyReduction(AlchemyStat.DashCooldown));
+        internal float EffectiveDashCooldown => dashCooldown * (1 - AlchemyReduction(AlchemyStat.DashCooldown))
+            * (arena?.Resources.PlazaBattle.DashCooldownMultiplier(arena.CombatTime) ?? 1);
         internal float TechniqueCooldown => (HasIronSword ? IronSword.bodyCooldown : FlowingCloud.activeCooldown)
             * (1 - AlchemyReduction(AlchemyStat.TechniqueCooldown));
         internal float UltimateCooldown => FiveStarSwordSlash.Cooldown * (1 - AlchemyReduction(AlchemyStat.UltimateCooldown));
@@ -168,6 +175,23 @@ namespace SlashDemo
             treasureEffects.Equip(entry);
             if (treasureEffects.Has(TreasureTrigger.FoxAfterimage)) foxPendant ??= new FoxPendant(this, arena);
             MaintainHealthRatio(previousMax);
+        }
+
+        internal bool TryRelinquishTreasure(AlchemyEntry entry)
+        {
+            if (!arena.Resources.TryRemoveTreasure(entry)) return false;
+            int previousMax = EffectiveMaxHealth;
+            treasureEffects.Unequip(entry);
+            MaintainHealthRatio(previousMax);
+            return true;
+        }
+
+        internal int ChangePlazaMaxHealth(int change)
+        {
+            int previous = EffectiveMaxHealth;
+            arena.Resources.PlazaRun.MaxHealthOffset += Mathf.Max(1 - previous, change);
+            if (IsAlive) Health = Mathf.Clamp(Health + Mathf.Max(0, change), 1, EffectiveMaxHealth);
+            return EffectiveMaxHealth - previous;
         }
 
         internal bool HasTreasure(TreasureTrigger trigger) => treasureEffects.Has(trigger);
@@ -232,7 +256,7 @@ namespace SlashDemo
                     "蓄力不被受击打断，受到伤害减少 " + (IronBodyDamageReduction * 100).ToString("0")
                     + "%，蓄力速度提升 " + (IronSword.bodyChargeBonus * 100).ToString("0")
                     + "%，重击伤害提升 " + (IronSword.bodyHeavyBonus * 100).ToString("0") + "%。",
-                    timeLeft: ironBodyLeft, duration: IronSword.bodyDuration));
+                    timeLeft: ironBodyLeft, duration: ironBodyDuration));
             if (ComboStacks > 0 && ComboStackTimeLeft > 0)
             {
                 string effects = "每层叠浪使普攻伤害提高" + (FlowingCloud.stackBonus * 100).ToString("0.#")
@@ -632,13 +656,15 @@ namespace SlashDemo
             if (HasIronSword)
             {
                 if (!TechniqueReady || IsDashing || arena.Paused || arena.InputBlocked) return false;
-                ironBodyLeft = IronSword.bodyDuration;
-                ironCooldownLeft = TechniqueCooldown;
+                var ironCast = BeginTechniqueCast();
+                ironBodyLeft = ironBodyDuration = IronSword.bodyDuration * ironCast.EffectMultiplier;
+                ironCooldownLeft = ironCast.Cooldown;
                 TotalTechniqueCasts++;
                 arena.Effects.Burst(body.position, DemoArt.Gold, 12, 0.7f);
                 return true;
             }
             if (!TechniqueReady || IsTechniqueActive || IsDashing || IsHeavyBusy || arena.Paused || arena.InputBlocked) return false;
+            var cast = BeginTechniqueCast();
             rebuildReward.Clear();
             arena.Effects.CancelWhirlwinds(this);
             RestoreDashEnemyCollisions(true);
@@ -649,7 +675,7 @@ namespace SlashDemo
             TechniqueConsumedStacks = techniqueCombo.ConsumeStacks(Time.time);
             skillSettings = FlowingCloud.Clone();
             skillFinisherStrike = skillSettings.EnsureFinisher(strikes[Mathf.Min(2, strikes.Length - 1)]).Clone();
-            skillFinisherStrike.damage = Mathf.RoundToInt(skillFinisherStrike.damage * damageMultiplier);
+            skillFinisherStrike.damage = Mathf.RoundToInt(skillFinisherStrike.damage * damageMultiplier) * cast.EffectMultiplier;
             IsTechniqueFinisher = false;
             skillWidth = skillSettings.ActiveWidth(TechniqueConsumedStacks);
             skillRushFinished = false;
@@ -659,7 +685,7 @@ namespace SlashDemo
             attackAim = direction.sqrMagnitude > 0.001f ? direction.normalized : Aim;
             swingBaseDamage = skillSettings.ActiveDamage(Realm, TechniqueConsumedStacks);
             swingTreasureAttack = BeginTreasureAttack(PlayerAttackKind.Technique, swingBaseDamage);
-            activeStrike = new Strike(Mathf.RoundToInt(swingBaseDamage * damageMultiplier), skillSettings.activeReach, 115,
+            activeStrike = new Strike(Mathf.RoundToInt(swingBaseDamage * damageMultiplier) * cast.EffectMultiplier, skillSettings.activeReach, 115,
                 Mathf.Max(skillSettings.activeDuration, skillSettings.rushDuration), skillSettings.activeKnockback,
                 SwordAction.Cleave, 0.10f, 0.50f, 0, 0.12f);
             attackAge = 0; previousAttackOrigin = body.position;
@@ -668,7 +694,7 @@ namespace SlashDemo
             comboRecoveryLeft = 0;
             skillRushRemaining = Mathf.Max(0.01f, skillSettings.rushDuration);
             skillRushSpeed = skillSettings.RushDistance(TechniqueConsumedStacks) / skillRushRemaining;
-            techniqueCooldownLeft = TechniqueCooldown;
+            techniqueCooldownLeft = cast.Cooldown;
             recoil = Vector2.zero;
             body.linearVelocity = Vector2.zero;
             equipment.Advance(drawDuration, true, drawDuration, sheathDuration, sheathDelay);
@@ -1111,10 +1137,26 @@ namespace SlashDemo
             bool critical = damage > 0 && (chance >= 1 || (chance > 0 && Random.value < chance));
             if (critical) damage = Mathf.RoundToInt(damage * (1 + CriticalDamage));
             int totalDamage = damage + movementDamage;
-            bool landed = enemy.TryTakeHit(totalDamage, direction, force, heavy, critical: critical, attacker: this) && totalDamage > 0;
-            if (landed && direct && rawDamage > 0 && kind is (PlayerAttackKind.Normal or PlayerAttackKind.Heavy))
-                foxPendant?.TryPounce(enemy, rawDamage);
+            bool landed = enemy.TryTakeHitAndGetHealthLost(totalDamage, direction, force, out int healthLost, heavy,
+                critical: critical, attacker: this) && totalDamage > 0;
+            if (landed && direct && rawDamage > 0)
+            {
+                if (!enemy.trainingDummy && healthLost > 0 && damage > 0)
+                    ApplyLifeSteal(healthLost, damage, totalDamage);
+                if (kind is PlayerAttackKind.Normal or PlayerAttackKind.Heavy)
+                    foxPendant?.TryPounce(enemy, rawDamage);
+            }
             return landed;
+        }
+
+        void ApplyLifeSteal(int healthLost, int directDamage, int totalDamage)
+        {
+            float rate = LifeStealRate;
+            if (rate <= 0 || !IsAlive || Health >= EffectiveMaxHealth) return;
+
+            decimal directHealthLost = (decimal)healthLost * directDamage / totalDamage;
+            int recovery = (int)decimal.Round(directHealthLost * (decimal)rate, System.MidpointRounding.AwayFromZero);
+            Health += Mathf.Min(EffectiveMaxHealth - Health, recovery);
         }
 
         void RecordTreasureHit(TreasureAttack attack, SlashEnemy enemy, PlayerAttackKind kind, int baseDamage)
@@ -1166,7 +1208,10 @@ namespace SlashDemo
             if (kind == PlayerAttackKind.Technique) bonus += AlchemyBonus(AlchemyStat.TechniqueDamage);
             else if (kind == PlayerAttackKind.Heavy) bonus += AlchemyBonus(AlchemyStat.HeavyDamage);
             else if (kind == PlayerAttackKind.Ultimate) bonus += AlchemyBonus(AlchemyStat.UltimateDamage);
-            return bonus > 0 ? Mathf.RoundToInt(damage * (1 + bonus)) : damage;
+            float multiplier = Mathf.Max(0, 1 + bonus);
+            if (kind == PlayerAttackKind.Normal && arena != null)
+                multiplier *= arena.Resources.PlazaBattle.NormalDamageMultiplier(arena.CombatTime);
+            return multiplier != 1 ? Mathf.RoundToInt(damage * multiplier) : damage;
         }
 
         enum DamageKind { Hit, Poison, BloodMist, Tribulation, SpellDamageOverTime }
@@ -1211,9 +1256,12 @@ namespace SlashDemo
             {
                 // Spell damage over time already starts from an impact's damage after mitigation.
                 float damageMultiplier = spellDamageOverTime ? 1 : (1 - AlchemyDamageReduction) * treasureEffects.ConsumeDamageGuard();
-                if (kind != DamageKind.Hit) damageMultiplier *= 1 - AlchemyReduction(AlchemyStat.DotReduction);
+                var plazaEffects = arena.Resources.PlazaBattle;
+                if (kind == DamageKind.Hit) damageMultiplier *= plazaEffects.DirectDamageMultiplier(arena.CombatTime);
+                else damageMultiplier *= 1 - AlchemyReduction(AlchemyStat.DotReduction);
                 damage = treasureEffects.AbsorbDamage(Mathf.Max(1, Mathf.RoundToInt(damage * damageMultiplier)));
                 if (damage == 0) return true;
+                if (kind == DamageKind.Hit) plazaEffects.ConsumeFirstHitGuard();
                 if (damage >= Health && treasureEffects.PreventLethalDamage())
                     damage = Health - 1;
             }
@@ -1331,9 +1379,24 @@ namespace SlashDemo
                 if (arena != null && arena.Effects != null)
                 { arena.Effects.ClearSwordWaves(); arena.Effects.ClearSwordScars(this); }
                 Technique = technique;
+                arena?.Resources.Scripture.ClearSelections();
                 ApplyScripture();
             }
             if (save) { PlayerPrefs.SetString(TechniqueSaveKey, technique.id); PlayerPrefs.Save(); }
+            return true;
+        }
+
+        (float Cooldown, int EffectMultiplier) BeginTechniqueCast()
+        {
+            var effects = arena.Resources.PlazaBattle;
+            effects.UpdateBattle(arena.InCombat, arena.CombatTime);
+            return (TechniqueCooldown + effects.ConsumeTechniqueDelay(), effects.ConsumeFirstTechniqueBoost() ? 2 : 1);
+        }
+
+        internal bool TrySpendEventHealth(int amount)
+        {
+            if (amount <= 0 || Health <= amount) return false;
+            Health -= amount;
             return true;
         }
 

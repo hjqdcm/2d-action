@@ -11,10 +11,14 @@ namespace SlashDemo.Editor
     public static class SceneTravelValidation
     {
         const string Pending = "SlashDemo.SceneTravelValidation.Pending";
-        static int stage, choice, afterFrame, health, swings, expectedFortune;
+        const string PlazaOnly = Pending + ".PlazaOnly";
+        const System.Reflection.BindingFlags InstanceInternal =
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        static int stage, choice, afterFrame, health, swings, expectedFortune, caveStartingStones;
         static double next;
         static float caveNextLifeHit;
         static SlashPlayer original;
+        static object plazaBloodTreasure;
         static Quaternion rotation;
         static float zoom;
         static Mouse mouse;
@@ -54,6 +58,12 @@ namespace SlashDemo.Editor
             next = EditorApplication.timeSinceStartup + 3;
         }
 
+        public static void RunPlazaBatch()
+        {
+            SessionState.SetBool(PlazaOnly, true);
+            RunBatch();
+        }
+
         [InitializeOnLoadMethod]
         static void Hook()
         {
@@ -68,7 +78,8 @@ namespace SlashDemo.Editor
         {
             if (state != PlayModeStateChange.EnteredPlayMode || !SessionState.GetBool(Pending, false)) return;
             stage = -2;
-            choice = 0;
+            choice = SessionState.GetBool(PlazaOnly, false)
+                ? Array.FindIndex(TravelMaps.Choices, map => map.destination == TravelDestination.SectPlaza) : 0;
             afterFrame = Time.frameCount + 4;
             // Batch mode has no focused Game view; route synthetic devices to gameplay explicitly.
             InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
@@ -84,6 +95,66 @@ namespace SlashDemo.Editor
         static void Check(bool condition, string message)
         {
             if (!condition) throw new Exception(message);
+        }
+
+        static void CheckTravelPickerOrder(SceneTravel travel)
+        {
+            var expected = new[]
+            {
+                TravelDestination.SectPlaza, TravelDestination.Wilderness, TravelDestination.HiddenCavern,
+                TravelDestination.AscensionPlatform, TravelDestination.ScriptureLibrary,
+                TravelDestination.HealingLodge, TravelDestination.Market, TravelDestination.Tribulation
+            };
+            Check(TravelMaps.Choices.Length == expected.Length, "The picker lost or duplicated a destination.");
+            var requirement = typeof(SceneTravel).GetMethod("GetDestinationUnlockRequirement", InstanceInternal);
+            for (int i = 0; i < expected.Length; i++)
+            {
+                var destination = expected[i];
+                Check(TravelMaps.Choices[i].destination == destination, "Unexpected picker order at position " + (i + 1));
+                bool hasRequirement = requirement.Invoke(travel, new object[] { destination }) is string;
+                Check(hasRequirement == (i >= 5) && travel.CanSelectDestination(destination) == (i < 5),
+                    "Unexpected availability or unlock requirement for " + destination);
+            }
+            Debug.Log("TRAVEL_PICKER_ORDER_PASS: all destinations are listed in order with unlock requirements for locked routes.");
+        }
+
+        static void CheckScriptureTechniqueSwitch(SlashArena arena)
+        {
+            var codex = arena.Codex;
+            var player = arena.Player;
+            var cloud = TechniqueCatalog.FlowingCloud;
+            var iron = TechniqueCatalog.IronSword;
+            var study = typeof(GameResources).GetProperty("Scripture", InstanceInternal).GetValue(arena.Resources);
+            var selected = study.GetType().GetMethod("Selected", InstanceInternal);
+            bool HasSelection(CultivationRealm realm) => Convert.ToInt32(selected.Invoke(study, new object[] { cloud, realm })) != 0;
+
+            Check(codex.ChooseScripture(CultivationRealm.FoundationEstablishment, 0),
+                "Could not assign a second branch before switching techniques.");
+            player.SetRealm(CultivationRealm.GoldenCore);
+            Check(!codex.Equip(cloud) && !codex.Equip(null) && HasSelection(CultivationRealm.QiRefining)
+                && HasSelection(CultivationRealm.FoundationEstablishment),
+                "An invalid technique switch consumed or cleared an existing branch.");
+
+            string key = SlashPlayer.TechniqueSaveKey;
+            string savedTechnique = PlayerPrefs.HasKey(key) ? PlayerPrefs.GetString(key) : null;
+            try
+            {
+                Check(codex.Equip(iron) && player.Technique == iron && player.Realm == CultivationRealm.GoldenCore
+                    && !HasSelection(CultivationRealm.QiRefining) && !HasSelection(CultivationRealm.FoundationEstablishment),
+                    "The library switch did not equip the new technique and clear both previous branches.");
+                Check(codex.ChooseScripture(CultivationRealm.QiRefining, 0)
+                    && codex.ChooseScripture(CultivationRealm.QiRefining, 1)
+                    && !codex.ChooseScripture(CultivationRealm.QiRefining, 0),
+                    "Changing techniques did not preserve the available branch reset.");
+                Check(!codex.Equip(cloud) && player.Technique == iron,
+                    "The library allowed a second technique switch.");
+            }
+            finally
+            {
+                if (savedTechnique == null) PlayerPrefs.DeleteKey(key);
+                else PlayerPrefs.SetString(key, savedTechnique);
+                PlayerPrefs.Save();
+            }
         }
 
         static void Advance(int value)
@@ -155,10 +226,12 @@ namespace SlashDemo.Editor
                         Check(arena.Resources.FortuneSpent == 0 && arena.Resources.TribulationFortuneSpent == 0
                             && !arena.Resources.TribulationUnlocked,
                             "A new run retained previous tribulation unlock progress.");
+                        Check(!(bool)typeof(GameResources).GetProperty("ScriptureTechniqueSwitchUsed", InstanceInternal)
+                            .GetValue(arena.Resources), "A new run did not restore the library technique switch.");
                         Check(arena.Resources.TryChangeSpiritStones(-5) && arena.Resources.TryChangeFortunePoints(2),
                             "Could not set non-default balances for travel validation.");
-                        Check(!travel.ShowsDestination(TravelDestination.HealingLodge) && !travel.ShowsDestination(TravelDestination.Market),
-                            "Services were visible before spending fortune.");
+                        Check(!travel.CanSelectDestination(TravelDestination.HealingLodge) && !travel.CanSelectDestination(TravelDestination.Market),
+                            "Services could be selected before spending fortune.");
                         if (SceneTravel.UsesServiceVisit(Destination.destination))
                             Check(arena.Resources.TryChangeFortunePoints(-10) && arena.Resources.TryChangeFortunePoints(10)
                                 && arena.Resources.ServiceVisits == 2, "Gross spending did not grant two shared visits.");
@@ -187,10 +260,10 @@ namespace SlashDemo.Editor
                     case 1:
                         Check(arena.Player == original && arena.practiceMode, "R or T shortcut is still active.");
                         Check(travel.IsSelectionOpen && arena.Paused && Time.timeScale == 0 && arena.InputBlocked, "Gate picker did not pause and block combat.");
+                        if (choice == 0) CheckTravelPickerOrder(travel);
                         if (Destination.destination == TravelDestination.Tribulation)
                         {
-                            Check(travel.ShowsDestination(TravelDestination.Tribulation)
-                                && !travel.CanSelectDestination(TravelDestination.Tribulation), "The locked tribulation route was unavailable for preview or could already be selected.");
+                            Check(!travel.CanSelectDestination(TravelDestination.Tribulation), "The locked tribulation route could already be selected.");
                             travel.SelectDestination(TravelDestination.Tribulation);
                             Check(travel.Current == TravelDestination.Manor && travel.IsSelectionOpen, "The locked route could be entered.");
                             Check(arena.Resources.TryChangeFortunePoints(-1)
@@ -257,6 +330,7 @@ namespace SlashDemo.Editor
                         break;
                     case 5:
                         Check(original.TotalSwings == swings, "Clicking while choosing triggered an attack.");
+                        if (Destination.destination == TravelDestination.SectPlaza) SeedPlazaVisitor(arena, "符修弟子");
                         travel.SelectDestination(Destination.destination);
                         if (Destination.destination == TravelDestination.FinalBattle) CheckFinalBoss(arena, exerciseSkills: true);
                         Check(!travel.IsSelectionOpen && !arena.Paused, "Destination selection did not close picker.");
@@ -351,16 +425,61 @@ namespace SlashDemo.Editor
                             Check(fox.GetComponent<WildernessNavigation>().Walkable(fox.transform.position),
                                 "The cave fox spawned against a wall.");
                             Check(fox.Health == 500 && fox.maxHealth == 500, "The fox must start with 500 health.");
+                            caveStartingStones = arena.Resources.SpiritStones;
                             fox.TakeHit(100000, Vector2.right, 0);
                             Check(fox.Health == 600 && arena.InCombat && travel.Portal == null
-                                && travel.ShowsDestination(TravelDestination.HiddenCavern),
+                                && travel.CanSelectDestination(TravelDestination.HiddenCavern),
                                 "The first defeated tail must leave the 600-health life in combat.");
                             fox.TakeHit(100000, Vector2.right, 0);
-                            Check(fox.Health == 600, "An immediate hit skipped the second life.");
+                            Check(fox.Health == 600 && arena.Resources.SpiritStones == caveStartingStones,
+                                "An immediate hit skipped the second life or the early transition awarded stones.");
                             Advance(880);
                             caveNextLifeHit = Time.time + 1.23f;
                             break;
                         }
+                        if (travel.Current == TravelDestination.SectPlaza)
+                        {
+                            Check(SceneTravel.FortuneCost(travel.Current) == 1 && arena.Enemies.Count == 0
+                                && !arena.InCombat && travel.Portal == null,
+                                "The plaza must charge one point and arrive with neither combat nor an exit.");
+                            CheckSinglePlazaVisitor(arena, "符修弟子");
+                            var nearby = typeof(SceneTravel).GetProperty("NearbyPlazaNpc", InstanceInternal);
+                            Check(nearby.GetValue(travel) == null, "The plaza talk prompt was available from the far exit.");
+                            var npc = travel.ActiveMap.transform.Find("符修弟子");
+                            original.Teleport((Vector2)npc.position + Vector2.right * 1.35f);
+                            Advance(86);
+                            break;
+                        }
+                        QueueKeys(new KeyboardState(Key.Escape));
+                        Advance(9);
+                        break;
+                    case 86:
+                        Check(typeof(SceneTravel).GetProperty("NearbyPlazaNpc", InstanceInternal).GetValue(travel) != null,
+                            "The plaza talk prompt must become available within interaction range.");
+                        if (SessionState.GetBool(PlazaOnly, false))
+                        {
+                            arena.CameraRig.ResetFeedback();
+                            ManorValidation.Render(arena, Path.GetFullPath("Verification/Artifacts/SectPlaza-Scale.png"));
+                        }
+                        QueueKeys(new KeyboardState(Key.F));
+                        Advance(70);
+                        break;
+                    case 70:
+                        Check((bool)typeof(SceneTravel).GetProperty("IsPlazaDialogueOpen", InstanceInternal).GetValue(travel)
+                            && arena.Paused && arena.InputBlocked, "F did not open the paused event.");
+                        Check(ChoosePlazaOption(travel, 1) && arena.Resources.SpiritStones == 33 && travel.Portal == null,
+                            "Opening the box must cost 12 stones and leave the event unresolved.");
+                        InvokePlaza(travel, "BackFromPlazaDialogue");
+                        Check(ChoosePlazaOption(travel, 0) && travel.Portal != null
+                            && !ChoosePlazaOption(travel, 0), "Final settlement must unlock the exit exactly once.");
+                        InvokePlaza(travel, "ConfirmPlazaResult");
+                        original.Teleport(travel.Portal.transform.position);
+                        QueueKeys(new KeyboardState());
+                        Advance(73);
+                        break;
+                    case 73:
+                        Check(travel.ShowPortalPrompt, "The plaza exit must be reachable after the single event.");
+                        Debug.Log("SECT_PLAZA_PASS: entry cost, single NPC, F dialogue, chained choice and exit from the only event.");
                         QueueKeys(new KeyboardState(Key.Escape));
                         Advance(9);
                         break;
@@ -368,7 +487,7 @@ namespace SlashDemo.Editor
                         if (Time.time < caveNextLifeHit) break;
                         arena.Enemies[0].TakeHit(100000, Vector2.right, 0);
                         Check(arena.Enemies[0].Health == 800 && arena.InCombat && travel.Portal == null
-                            && travel.ShowsDestination(TravelDestination.HiddenCavern),
+                            && travel.CanSelectDestination(TravelDestination.HiddenCavern) && arena.Resources.SpiritStones == caveStartingStones,
                             "The second defeated tail must leave the 800-health life in combat.");
                         Advance(881);
                         caveNextLifeHit = Time.time + 1.23f;
@@ -378,20 +497,21 @@ namespace SlashDemo.Editor
                         arena.Enemies[0].TakeHit(100000, Vector2.right, 0);
                         Check(!arena.InCombat && travel.Portal != null && travel.IsLootChoiceOpen,
                             "Defeating the final tail did not open the cave exit and reward.");
-                        Check(travel.TryClaimLoot(0), "The fox reward could not be claimed.");
+                        Check(arena.Resources.SpiritStones == caveStartingStones + 100 && travel.TryClaimLoot(0)
+                            && arena.Resources.SpiritStones == caveStartingStones + 100,
+                            "The final tail must award exactly 100 stones separately from claiming the treasure.");
                         original.Teleport(travel.Portal.transform.position);
                         Advance(882);
                         break;
                     case 882:
                         Check(travel.ShowPortalPrompt && travel.TryOpenPortal(), "The cave exit could not be used.");
-                        Check(!travel.ShowsDestination(TravelDestination.HiddenCavern)
-                            && !travel.CanSelectDestination(TravelDestination.HiddenCavern)
-                            && travel.ShowsDestination(TravelDestination.Wilderness), "The cave picker did not remove only the cleared route.");
+                        Check(!travel.CanSelectDestination(TravelDestination.HiddenCavern)
+                            && travel.CanSelectDestination(TravelDestination.Wilderness), "The cave picker did not lock only the cleared route.");
                         travel.SelectDestination(TravelDestination.HiddenCavern);
                         Check(travel.Current == TravelDestination.HiddenCavern && travel.IsSelectionOpen,
                             "The cleared cave could still be selected.");
                         travel.CancelSelection();
-                        Debug.Log("CAVE_ELITE_PASS: two-point route, three fox lives, victory reward, cleared route hidden.");
+                        Debug.Log("CAVE_ELITE_PASS: two-point route, three fox lives, victory reward, cleared route locked.");
                         QueueKeys(new KeyboardState(Key.Escape));
                         Advance(9);
                         break;
@@ -409,6 +529,7 @@ namespace SlashDemo.Editor
                         Check(arena.Codex.ChooseScripture(CultivationRealm.QiRefining, 1)
                             && !arena.Codex.ChooseScripture(CultivationRealm.QiRefining, 0),
                             "The breakthrough did not grant exactly one scripture reset.");
+                        CheckScriptureTechniqueSwitch(arena);
                         original.SetRealm(CultivationRealm.QiRefining);
                         QueueKeys(new KeyboardState(Key.Escape));
                         Advance(67);
@@ -421,8 +542,7 @@ namespace SlashDemo.Editor
                         break;
                     case 68:
                         Check(travel.TryOpenPortal(), "The library portal did not open the travel picker.");
-                        Check(travel.ShowsDestination(TravelDestination.ScriptureLibrary)
-                            && !travel.CanSelectDestination(TravelDestination.ScriptureLibrary),
+                        Check(!travel.CanSelectDestination(TravelDestination.ScriptureLibrary),
                             "The library did not lock repeat visits in the same realm.");
                         travel.SelectDestination(TravelDestination.ScriptureLibrary);
                         Check(travel.IsSelectionOpen && arena.Resources.FortunePoints == expectedFortune,
@@ -436,7 +556,17 @@ namespace SlashDemo.Editor
                             && arena.Resources.FortunePoints == expectedFortune
                             && !travel.CanSelectDestination(TravelDestination.ScriptureLibrary),
                             "The visit after a breakthrough did not charge two points and lock the new realm.");
-                        Debug.Log("SCRIPTURE_LIBRARY_PASS: entry charge, desk interaction, realm lock and next-realm reentry.");
+                        var reentryDesk = TravelMaps.ScriptureDesk;
+                        original.Teleport(travel.ActiveMap.Definition.Ground(reentryDesk.x, reentryDesk.y));
+                        Advance(69);
+                        break;
+                    case 69:
+                        Check(arena.Codex.Open() && arena.Codex.IsScriptureOpen,
+                            "Could not reopen the scripture codex on the next library visit.");
+                        Check(!arena.Codex.Equip(TechniqueCatalog.FlowingCloud) && original.Technique == TechniqueCatalog.IronSword,
+                            "Reentering the library restored the used technique switch.");
+                        arena.Codex.Close();
+                        Debug.Log("SCRIPTURE_LIBRARY_PASS: entry charge, realm lock, one technique switch per run and branch reset.");
                         QueueKeys(new KeyboardState(Key.Escape));
                         Advance(9);
                         break;
@@ -546,7 +676,7 @@ namespace SlashDemo.Editor
                     case 22:
                         Check(travel.IsSelectionOpen && arena.Paused, "The lodge portal did not open the standard travel picker.");
                         travel.SelectDestination(TravelDestination.HealingLodge);
-                        Check(arena.Resources.ServiceVisits == 0 && travel.ShowsDestination(TravelDestination.Market)
+                        Check(arena.Resources.ServiceVisits == 0 && arena.Resources.ServicesUnlocked
                             && !travel.CanSelectDestination(TravelDestination.Market), "Both services must share the same pool after unlocking.");
                         Check(travel.Portal == null, "Revisiting the lodge reused its previous portal.");
                         original.Teleport(travel.ActiveMap.Definition.Ground(550, 310));
@@ -598,10 +728,16 @@ namespace SlashDemo.Editor
                         break;
                     case 11:
                         Check(!arena.InputBlocked && !travel.IsSelectionOpen, "Controls did not resume after returning home.");
-                        Check(arena.Resources.SpiritStones == 45 && arena.Resources.FortunePoints == expectedFortune,
+                        int expectedStones = Destination.destination switch
+                        {
+                            TravelDestination.HiddenCavern => caveStartingStones + 100,
+                            TravelDestination.SectPlaza => 33,
+                            _ => 45
+                        };
+                        Check(arena.Resources.SpiritStones == expectedStones && arena.Resources.FortunePoints == expectedFortune,
                             "Returning home must preserve both resource balances.");
                         if (Destination.destination == TravelDestination.HiddenCavern)
-                            Check(!travel.ShowsDestination(TravelDestination.HiddenCavern), "Returning home restored the cleared cave route.");
+                            Check(!travel.CanSelectDestination(TravelDestination.HiddenCavern), "Returning home restored the cleared cave route.");
                         if (Destination.destination == TravelDestination.Tribulation)
                         {
                             Check(arena.Resources.TribulationUnlocked && arena.Resources.FortuneSpent == 12,
@@ -611,11 +747,154 @@ namespace SlashDemo.Editor
                             break;
                         }
                         Debug.Log("PAUSE_RETURN_HOME_PASS: " + Destination.destination + "; same player/health/tuning/camera, manor and dummies restored, menu closed, no click-through.");
+                        if (SessionState.GetBool(PlazaOnly, false))
+                        {
+                            original.Teleport(SceneTravel.ManorGate.center);
+                            Advance(76);
+                            break;
+                        }
                         goto case 12;
+                    case 76:
+                        Check(travel.IsSelectionOpen, "Could not reopen the gate for a single NPC visit.");
+                        CheckPlazaEligibility(arena);
+                        SeedPlazaVisitor(arena, "炼器师");
+                        travel.SelectDestination(TravelDestination.SectPlaza);
+                        Check(arena.Resources.FortunePoints == expectedFortune - 1 && travel.Portal == null,
+                            "Reentry must charge another point and reset the portal.");
+                        CheckSinglePlazaVisitor(arena, "炼器师");
+                        original.Teleport(travel.ActiveMap.transform.Find("炼器师").position);
+                        Advance(74);
+                        break;
+                    case 74:
+                        Check((bool)InvokePlaza(travel, "TryOpenPlazaDialogue") && ChoosePlazaOption(travel, 0)
+                            && travel.Portal == null, "Crafting must wait for a chosen pill.");
+                        CheckPlazaSmithTrade(arena);
+                        Check(arena.Resources.SpiritStones == 8 && travel.Portal != null,
+                            "Crafting must charge 25 spirit stones and complete the event.");
+                        InvokePlaza(travel, "ConfirmPlazaResult");
+                        original.Teleport(travel.Portal.transform.position);
+                        Advance(75);
+                        break;
+                    case 75:
+                        Check(travel.TryOpenPortal(), "Could not leave the smith visit.");
+                        EnterPlazaForTest(arena, "封宝人");
+                        Advance(80);
+                        break;
+                    case 80:
+                        plazaBloodTreasure = CheckPlazaBloodTreasure(arena, 0, .2f, "Blue");
+                        ClosePlazaAtPortal(travel);
+                        Advance(81);
+                        break;
+                    case 81:
+                        Check(travel.TryOpenPortal(), "Could not leave the blood treasure visit.");
+                        EnterPlazaForTest(arena, "库房看守");
+                        Advance(82);
+                        break;
+                    case 82:
+                        Check((bool)InvokePlaza(travel, "TryOpenPlazaDialogue") && !ChoosePlazaOption(travel, 0)
+                            && ChoosePlazaOption(travel, 1), "Only selling should be available with a blue treasure.");
+                        Check((bool)InvokePlaza(travel, "TryChoosePlazaTreasure", plazaBloodTreasure)
+                            && arena.Resources.SpiritStones == 78 && travel.Portal != null
+                            && PlazaTreasureInventory(arena.Resources).Count == 0,
+                            "Selling the acquired treasure must remove it and credit 70 stones.");
+                        ClosePlazaAtPortal(travel);
+                        Advance(83);
+                        break;
+                    case 83:
+                        Check(travel.TryOpenPortal(), "Could not leave the treasure sale visit.");
+                        EnterPlazaForTest(arena, "山门录事");
+                        Advance(830);
+                        break;
+                    case 830:
+                        int fortuneBeforeExchange = arena.Resources.FortunePoints;
+                        long spentBeforeExchange = arena.Resources.FortuneSpent;
+                        int stonesBeforeExchange = arena.Resources.SpiritStones;
+                        Check((bool)InvokePlaza(travel, "TryOpenPlazaDialogue") && ChoosePlazaOption(travel, 0)
+                            && travel.Portal != null && !ChoosePlazaOption(travel, 0)
+                            && arena.Resources.FortunePoints == fortuneBeforeExchange - 2
+                            && arena.Resources.FortuneSpent == spentBeforeExchange + 2
+                            && arena.Resources.SpiritStones == stonesBeforeExchange,
+                            "The registrar must charge two fortune points once and complete the exchange.");
+                        CheckSinglePlazaTreasure(arena.Resources, "Blue");
+                        ClosePlazaAtPortal(travel);
+                        Advance(831);
+                        break;
+                    case 831:
+                        Check(travel.TryOpenPortal(), "Could not leave the registrar visit.");
+                        EnterPlazaForTest(arena, "墨房弟子");
+                        Advance(84);
+                        break;
+                    case 84:
+                        Check(arena.Resources.TryChangeSpiritStones(-arena.Resources.SpiritStones), "Could not set up the penalty fallback.");
+                        var spendHealth = typeof(SlashPlayer).GetMethod("TrySpendEventHealth", InstanceInternal);
+                        Check((bool)spendHealth.Invoke(original, new object[] { original.Health - 1 }) && original.Health == 1,
+                            "Could not set up the low-health fallback.");
+                        var changeMaxHealth = typeof(SlashPlayer).GetMethod("ChangePlazaMaxHealth", InstanceInternal);
+                        Check((int)changeMaxHealth.Invoke(original, new object[] { -1 }) == -1 && original.Health == 1,
+                            "Reducing maximum health must preserve current health below the new maximum.");
+                        changeMaxHealth.Invoke(original, new object[] { 1 });
+                        original.Heal(original.EffectiveMaxHealth);
+                        int beforeInk = original.EffectiveMaxHealth;
+                        int newMaxAfterInk = beforeInk - Mathf.CeilToInt(beforeInk * .1f);
+                        Check(original.Health == beforeInk, "Could not start the ink event at full health.");
+                        Check((bool)InvokePlaza(travel, "TryOpenPlazaDialogue") && ChoosePlazaOption(travel, 1)
+                            && original.EffectiveMaxHealth == newMaxAfterInk
+                            && original.Health == newMaxAfterInk && travel.Portal != null,
+                            "Expelling ink must clamp full current health to the reduced maximum.");
+                        Check((bool)spendHealth.Invoke(original, new object[] { original.Health - 1 }) && original.Health == 1,
+                            "Could not set up the following patrol encounter at one health.");
+                        Debug.Log("SECT_PLAZA_HEALTH_CAP_PASS: ink clamps current health to the reduced maximum and preserves health below that limit.");
+                        Check(!HasPlazaVisitor(EligiblePlazaEvents(arena), "墨房弟子"), "A settled once-per-run event was still eligible.");
+                        ClosePlazaAtPortal(travel);
+                        Advance(85);
+                        break;
+                    case 85:
+                        Check(travel.TryOpenPortal(), "Could not leave the ink visit.");
+                        SeedPlazaVisitor(arena, "巡山弟子");
+                        travel.SelectDestination(TravelDestination.SectPlaza);
+                        original.Teleport(travel.ActiveMap.transform.Find("巡山弟子").position);
+                        Advance(77);
+                        break;
+                    case 77:
+                        Check((bool)InvokePlaza(travel, "TryOpenPlazaDialogue") && !ChoosePlazaOption(travel, 0)
+                            && !ChoosePlazaOption(travel, 1) && ChoosePlazaOption(travel, 2)
+                            && original.Health == 1 && travel.Portal != null,
+                            "The fallback did not resolve the single event at one health and zero stones.");
+                        InvokePlaza(travel, "ConfirmPlazaResult");
+                        original.Teleport(travel.Portal.transform.position);
+                        Advance(78);
+                        break;
+                    case 78:
+                        Check(travel.TryOpenPortal(), "Could not leave the single event visit.");
+                        QueuePlazaModifier(arena, "TechniqueDelay");
+                        QueuePlazaModifier(arena, "FirstTechniqueBoost");
+                        QueuePlazaModifier(arena, "OpeningAttack");
+                        QueuePlazaModifier(arena, "OpeningGuard");
+                        travel.SelectDestination(TravelDestination.Wilderness);
+                        Advance(79);
+                        break;
+                    case 79:
+                        CheckPlazaBattlePenalties(arena);
+                        arena.Restart();
+                        original = arena.Player;
+                        original.Teleport(SceneTravel.ManorGate.center);
+                        Advance(790);
+                        break;
+                    case 790:
+                        Check(travel.IsSelectionOpen, "Restarted run could not open the travel picker.");
+                        EnterPlazaForTest(arena, "封宝人");
+                        Advance(791);
+                        break;
+                    case 791:
+                        CheckPlazaBloodTreasure(arena, 1, .4f, "Purple");
+                        Debug.Log("SECT_PLAZA_RANDOM_TREASURE_PASS: blue and purple vitality rewards and two-fortune blue reward.");
+                        SessionState.EraseBool(PlazaOnly);
+                        SessionState.EraseBool(Pending);
+                        EditorApplication.Exit(0);
+                        break;
                     case 64:
-                        Check(travel.IsSelectionOpen && !travel.ShowsDestination(TravelDestination.Tribulation)
-                            && !travel.CanSelectDestination(TravelDestination.Tribulation),
-                            "The tribulation route reappeared after returning home, before beating Blood Saber.");
+                        Check(travel.IsSelectionOpen && !travel.CanSelectDestination(TravelDestination.Tribulation),
+                            "The tribulation route reopened after returning home, before beating Blood Saber.");
                         travel.SelectDestination(TravelDestination.Tribulation);
                         Check(travel.Current == TravelDestination.Manor && travel.IsSelectionOpen,
                             "The hidden tribulation route could still be selected.");
@@ -627,18 +906,20 @@ namespace SlashDemo.Editor
                         var fortunes = arena.Resources;
                         int oldVisits = fortunes.ServiceVisits;
                         bloodSaber.TakeHit(100000, Vector2.zero, 0);
-                        Check(bloodSaber.Alive && !travel.ShowsDestination(TravelDestination.Tribulation),
+                        Check(bloodSaber.Alive && !travel.CanSelectDestination(TravelDestination.Tribulation),
                             "Blood Saber's phase transition unlocked tribulation before victory.");
                         bloodSaber.SendMessage("Tick", 4f);
                         bloodSaber.SendMessage("Tick", .75f);
                         bloodSaber.TakeHit(100000, Vector2.zero, 0);
                         Check(!bloodSaber.Alive && travel.Portal != null
-                            && !travel.ShowsDestination(TravelDestination.Tribulation)
+                            && !travel.CanSelectDestination(TravelDestination.Tribulation)
                             && fortunes.TribulationFortuneSpent == 0,
-                            "Blood Saber victory did not close the route list and reset the tribulation spending counter.");
+                            "Blood Saber victory did not lock the route list and reset the tribulation spending counter.");
+                        Check(travel.IsLootChoiceOpen && travel.TryClaimLoot(0),
+                            "Blood Saber did not grant a claimable first-clear treasure.");
                         travel.ReturnHome();
-                        Check(travel.ShowsDestination(TravelDestination.Tribulation) && !travel.CanSelectDestination(TravelDestination.Tribulation),
-                            "The locked tribulation route did not return at home.");
+                        Check(!travel.CanSelectDestination(TravelDestination.Tribulation),
+                            "Returning home bypassed the renewed tribulation spending requirement.");
                         Check(fortunes.FortunePoints == expectedFortune && fortunes.FortuneSpent == 12 && fortunes.ServiceVisits == oldVisits,
                             "Resetting tribulation spending changed the fortune balance or service progress.");
                         Check(fortunes.TryChangeFortunePoints(-11) && fortunes.TribulationFortuneSpent == 11
@@ -647,7 +928,7 @@ namespace SlashDemo.Editor
                         Check(fortunes.TryChangeFortunePoints(-1) && fortunes.TribulationFortuneSpent == 12
                             && travel.CanSelectDestination(TravelDestination.Tribulation),
                             "The reopened tribulation route did not unlock after twelve new points were spent.");
-                        Debug.Log("TRIBULATION_TRAVEL_PASS: initial unlock, ten waves, Foundation Establishment, hidden until Blood Saber falls, then twelve new points to unlock.");
+                        Debug.Log("TRIBULATION_TRAVEL_PASS: initial unlock, ten waves, Foundation Establishment, locked until Blood Saber falls, then twelve new points to unlock.");
                         goto case 12;
                     case 12:
                         choice++;
@@ -705,9 +986,11 @@ namespace SlashDemo.Editor
                             "The wilderness reward did not auto-fill slot one and take effect after using the hotkey.");
                         QueueKeys(new KeyboardState());
                         var boss = CheckFinalBoss(arena);
+                        int stonesBeforeBoss = arena.Resources.SpiritStones;
                         boss.TakeHit(100000, Vector2.zero, 0);
                         Check(boss.Health == 1 && boss.GetComponent<EvilCultivatorBoss>().CastingSkill == "血雾升腾"
-                            && travel.Portal == null, "Lethal damage bypassed the first arena fog transition.");
+                            && travel.Portal == null && arena.Resources.SpiritStones == stonesBeforeBoss,
+                            "Lethal damage bypassed the first arena fog transition or awarded stones early.");
                         boss.SendMessage("Tick", 4f);
                         boss.SendMessage("Tick", .75f);
                         boss.TakeHit(100000, Vector2.zero, 0);
@@ -715,8 +998,12 @@ namespace SlashDemo.Editor
                             "Final boss defeat did not clear combat and create the exit portal.");
                         CheckFinalBattleGate(arena, boss, closed: false);
                         var exit = travel.Portal;
+                        Check(arena.Resources.SpiritStones == stonesBeforeBoss + 100, "Blood Saber must award exactly 100 stones.");
                         travel.EnemyDefeated(boss);
                         Check(travel.Portal == exit, "Final boss defeat created more than one exit portal.");
+                        Check(travel.IsLootChoiceOpen && !travel.TryOpenPortal()
+                            && travel.TryClaimLoot(0) && !travel.TryClaimLoot(0) && arena.Resources.SpiritStones == stonesBeforeBoss + 100,
+                            "Blood Saber first-clear loot did not block travel until claimed exactly once.");
                         arena.Player.Teleport(exit.transform.position);
                         Advance(43);
                         break;
@@ -725,7 +1012,7 @@ namespace SlashDemo.Editor
                         var finalExit = travel.Portal;
                         foreach (TravelDestination destination in Enum.GetValues(typeof(TravelDestination)))
                         {
-                            Check(!travel.ShowsDestination(destination) && !travel.CanSelectDestination(destination),
+                            Check(!travel.CanSelectDestination(destination),
                                 "The Blood Saber victory picker offered " + destination);
                             travel.SelectDestination(destination);
                             Check(travel.Current == TravelDestination.FinalBattle && travel.Portal == finalExit && travel.IsSelectionOpen,
@@ -733,7 +1020,7 @@ namespace SlashDemo.Editor
                         }
                         travel.CancelSelection();
                         Check(!travel.IsSelectionOpen && !arena.Paused && travel.Portal == finalExit,
-                            "Closing the empty victory picker did not resume play.");
+                            "Closing the victory picker did not resume play.");
                         SessionState.SetBool(Pending, false);
                         InputSystem.onBeforeUpdate -= InjectGameplayInput;
                         InputSystem.RemoveDevice(mouse);
@@ -806,8 +1093,8 @@ namespace SlashDemo.Editor
             Check(travel.TribulationCleared && !arena.InCombat && !challenge.gameObject.activeSelf
                 && travel.Portal != null && Vector2.Distance(travel.Portal.transform.position, travel.ActiveMap.Definition.Entry) < .01f,
                 "Surviving ten rounds did not clear the storm and restore the exit.");
-            Check(player.Realm == CultivationRealm.FoundationEstablishment && !travel.ShowsDestination(TravelDestination.Tribulation)
-                && !travel.CanSelectDestination(TravelDestination.Tribulation), "Clearing tribulation did not promote the player and hide the route.");
+            Check(player.Realm == CultivationRealm.FoundationEstablishment && !travel.CanSelectDestination(TravelDestination.Tribulation),
+                "Clearing tribulation did not promote the player and lock the route.");
             player.Teleport(travel.Portal.transform.position);
         }
 
@@ -2347,6 +2634,11 @@ namespace SlashDemo.Editor
                 case TravelDestination.ScriptureLibrary:
                     route = new[] { entry, new Vector2(768, 650), new Vector2(1070, 575), TravelMaps.ScriptureDesk };
                     break;
+                case TravelDestination.SectPlaza:
+                    var plazaCenter = TravelMaps.SectPlazaCenter;
+                    route = new[] { entry, TravelMaps.SectPlazaPortal, plazaCenter, new Vector2(768, 327),
+                        plazaCenter, new Vector2(132, 709), plazaCenter, new Vector2(1404, 709) };
+                    break;
                 default:
                     route = new[] { entry, new Vector2(1170, 740), new Vector2(1235, 815),
                         new Vector2(1170, 740), new Vector2(1000, 650), new Vector2(930, 520),
@@ -2364,6 +2656,239 @@ namespace SlashDemo.Editor
                 foreach (var hit in Physics2D.CircleCastAll(a, radius, b - a, (b - a).magnitude))
                     Check(!BlocksRoute(hit.collider, map), "Blocked entrance route by " + hit.collider.name);
             }
+        }
+
+        static System.Collections.IList EligiblePlazaEvents(SlashArena arena, bool preferred = false)
+        {
+            var visit = typeof(SceneTravel).Assembly.GetType("SlashDemo.SectPlazaVisit");
+            var method = visit.GetMethod(preferred ? "DrawCandidates" : "EligibleEvents",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            return (System.Collections.IList)method.Invoke(null, new object[] { arena });
+        }
+
+        static string PlazaVisitorName(object story)
+            => (string)story.GetType().GetField("Npc", InstanceInternal).GetValue(story);
+
+        static bool HasPlazaVisitor(System.Collections.IList events, string name)
+        {
+            foreach (var story in events)
+                if (PlazaVisitorName(story) == name) return true;
+            return false;
+        }
+
+        static void SeedPlazaVisitor(SlashArena arena, string visitor)
+        {
+            var eligible = EligiblePlazaEvents(arena, preferred: true);
+            for (int seed = 0; seed < 1000; seed++)
+            {
+                UnityEngine.Random.InitState(seed);
+                if (PlazaVisitorName(eligible[UnityEngine.Random.Range(0, eligible.Count)]) != visitor) continue;
+                UnityEngine.Random.InitState(seed);
+                return;
+            }
+            throw new Exception("Could not seed the plaza event for " + visitor);
+        }
+
+        static void CheckPlazaEligibility(SlashArena arena)
+        {
+            bool Includes(string visitor)
+            {
+                foreach (var story in EligiblePlazaEvents(arena))
+                    if (PlazaVisitorName(story) == visitor) return true;
+                return false;
+            }
+
+            Check(!Includes("炼器师"), "A white pill must not satisfy the smith's eligibility.");
+            Check(!Includes("库房看守"), "The treasury event must require a suitable owned treasure.");
+            Check(Includes("符修弟子") && !HasPlazaVisitor(EligiblePlazaEvents(arena, preferred: true), "符修弟子"),
+                "The draw must prefer unseen events over an otherwise eligible seen event.");
+            int stones = arena.Resources.SpiritStones;
+            Check(arena.Resources.TryChangeSpiritStones(-stones) && !Includes("符修弟子")
+                && Includes("巡山弟子"), "The filter did not distinguish a skip from a resource-free penalty.");
+            int fortune = arena.Resources.FortunePoints;
+            Check(arena.Resources.TryChangeFortunePoints(1 - fortune) && !Includes("山门录事"),
+                "The last fortune point reserved for admission must not qualify for selling a pass.");
+            Check(arena.Resources.TryChangeFortunePoints(fortune - 1), "Could not restore the test fortune balance.");
+            var blue = FindPlazaTestPill("生津丹");
+            typeof(GameResources).GetMethod("CollectLoot", InstanceInternal)
+                .Invoke(arena.Resources, new[] { blue, (object)false });
+            Check(Includes("炼器师"), "The smith's sale alone must qualify even with no spirit stones.");
+            Check(arena.Resources.TryChangeSpiritStones(stones), "Could not restore test funds.");
+            var count = new System.Collections.Generic.Dictionary<string, int> { ["Positive"] = 0, ["Mixed"] = 0, ["Negative"] = 0 };
+            var names = new System.Collections.Generic.HashSet<string>();
+            var type = typeof(SceneTravel).Assembly.GetType("SlashDemo.SectPlazaVisit");
+            var catalog = (System.Collections.IEnumerable)type.GetProperty("Catalog",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null);
+            foreach (var story in catalog)
+            {
+                names.Add(PlazaVisitorName(story));
+                string kind = story.GetType().GetField("Kind", InstanceInternal).GetValue(story).ToString();
+                count[kind]++;
+                string art = (string)story.GetType().GetField("Art", InstanceInternal).GetValue(story);
+                var portrait = Resources.Load<Sprite>("SlashDemo/SectNPCs/" + art + "-v1");
+                var worldSprite = Resources.Load<Sprite>("SlashDemo/SectNPCs/World/" + art + "-v1");
+                Check(portrait != null && worldSprite != null && portrait.texture != worldSprite.texture,
+                    "Missing distinct plaza world sprite and portrait for " + art);
+                Check(worldSprite.pixelsPerUnit >= worldSprite.rect.height * .65f && worldSprite.pivot.y < worldSprite.rect.height * .25f,
+                    "The plaza world sprite is not normalized and anchored at the feet for " + art);
+            }
+            Check(names.Count == 20 && count["Positive"] == 7 && count["Mixed"] == 9 && count["Negative"] == 4,
+                "The pool must have 20 distinct roles with a 7/9/4 split.");
+        }
+
+        static void EnterPlazaForTest(SlashArena arena, string visitor)
+        {
+            SeedPlazaVisitor(arena, visitor);
+            arena.Travel.SelectDestination(TravelDestination.SectPlaza);
+            CheckSinglePlazaVisitor(arena, visitor);
+            arena.Player.Teleport(arena.Travel.ActiveMap.transform.Find(visitor).position);
+        }
+
+        static void ClosePlazaAtPortal(SceneTravel travel)
+        {
+            InvokePlaza(travel, "ConfirmPlazaResult");
+            original.Teleport(travel.Portal.transform.position);
+        }
+
+        static object CheckPlazaBloodTreasure(SlashArena arena, int option, float healthFraction, string quality)
+        {
+            var travel = arena.Travel;
+            var player = arena.Player;
+            int maxBefore = player.EffectiveMaxHealth;
+            int healthBefore = player.Health;
+            int cost = Mathf.CeilToInt(maxBefore * healthFraction);
+            Check((bool)InvokePlaza(travel, "TryOpenPlazaDialogue") && ChoosePlazaOption(travel, option)
+                && travel.Portal != null && !ChoosePlazaOption(travel, option),
+                "Choosing a blood seal must grant its treasure immediately and complete the event.");
+            int maxAfter = player.EffectiveMaxHealth;
+            int expectedHealth = Mathf.Clamp(Mathf.RoundToInt((healthBefore - cost) / (float)maxBefore * maxAfter), 1, maxAfter);
+            Check(player.Health == expectedHealth, "The blood seal charged the wrong amount of health.");
+            return CheckSinglePlazaTreasure(arena.Resources, quality);
+        }
+
+        static System.Collections.IDictionary PlazaTreasureInventory(GameResources resources)
+            => (System.Collections.IDictionary)typeof(GameResources).GetProperty("Treasures", InstanceInternal).GetValue(resources);
+
+        static object CheckSinglePlazaTreasure(GameResources resources, string quality)
+        {
+            var inventory = PlazaTreasureInventory(resources);
+            var entries = inventory.GetEnumerator();
+            Check(inventory.Count == 1 && entries.MoveNext() && (int)entries.Value == 1
+                && entries.Key.GetType().GetField("Quality").GetValue(entries.Key).ToString() == quality,
+                "The event must grant exactly one " + quality + " treasure.");
+            return entries.Key;
+        }
+
+        static float PlazaPlayerBonus(SlashPlayer player, string stat)
+        {
+            var method = typeof(SlashPlayer).GetMethod("AlchemyBonus", InstanceInternal);
+            return (float)method.Invoke(player, new[] { Enum.Parse(method.GetParameters()[0].ParameterType, stat) });
+        }
+
+        static object FindPlazaTestPill(string name)
+        {
+            var type = typeof(SceneTravel).Assembly.GetType("SlashDemo.PillCatalog");
+            var entries = (System.Collections.IEnumerable)type.GetProperty("All").GetValue(null);
+            foreach (var pill in entries)
+                if ((string)pill.GetType().GetField("Name").GetValue(pill) == name) return pill;
+            throw new Exception("Missing test pill: " + name);
+        }
+
+        static void QueuePlazaModifier(SlashArena arena, string name)
+        {
+            var effects = typeof(GameResources).GetProperty("PlazaBattle", InstanceInternal).GetValue(arena.Resources);
+            var queue = effects.GetType().GetMethod("Queue", InstanceInternal);
+            queue.Invoke(effects, new[] { Enum.Parse(queue.GetParameters()[0].ParameterType, name) });
+        }
+
+        static void CheckPlazaBattlePenalties(SlashArena arena)
+        {
+            Check(arena.Travel.Current == TravelDestination.Wilderness && arena.InCombat, "The penalty test did not enter battle.");
+            var player = arena.Player;
+            float walking = (float)typeof(SlashPlayer).GetProperty("WalkingSpeed", InstanceInternal).GetValue(player);
+            float normalWalking = player.moveSpeed * (1 + PlazaPlayerBonus(player, "Move"));
+            Check(Mathf.Abs(walking - normalWalking * .9f) < .001f, "The patrol event did not slow movement by ten percent.");
+            var effects = typeof(GameResources).GetProperty("PlazaBattle", InstanceInternal).GetValue(arena.Resources);
+            var move = effects.GetType().GetMethod("MoveMultiplier", InstanceInternal);
+            Check((float)move.Invoke(effects, new object[] { arena.CombatTime + 20d }) == 1f,
+                "The patrol slow does not expire after twenty combat seconds.");
+            var normalDamage = effects.GetType().GetMethod("NormalDamageMultiplier", InstanceInternal);
+            Check(Mathf.Approximately((float)normalDamage.Invoke(effects, new object[] { arena.CombatTime + 24d }), 1.12f)
+                && Mathf.Approximately((float)normalDamage.Invoke(effects, new object[] { arena.CombatTime + 30d }), 1f),
+                "Opening normal damage did not last thirty combat seconds.");
+            var directDamage = effects.GetType().GetMethod("DirectDamageMultiplier", InstanceInternal);
+            Check(Mathf.Approximately((float)directDamage.Invoke(effects, new object[] { arena.CombatTime + 24d }), .85f)
+                && Mathf.Approximately((float)directDamage.Invoke(effects, new object[] { arena.CombatTime + 30d }), 1f),
+                "Opening defense did not last thirty combat seconds.");
+            Check(player.EquipTechnique(TechniqueCatalog.FlowingCloud), "Could not equip Flowing Cloud to test doubled damage.");
+            var cooldown = typeof(SlashPlayer).GetProperty("TechniqueCooldown", InstanceInternal);
+            float normal = (float)cooldown.GetValue(player);
+            player.ResetTechniqueCooldown();
+            Check(player.TryTechniqueSkill(Vector2.right) && Mathf.Abs(player.TechniqueCooldownLeft - normal - 4f) < .001f,
+                "The first active skill did not receive a four-second cooldown penalty.");
+            var currentStrike = typeof(SlashPlayer).GetField("activeStrike", InstanceInternal);
+            var finisherStrike = typeof(SlashPlayer).GetField("skillFinisherStrike", InstanceInternal);
+            int Damage(object strike) => (int)strike.GetType().GetField("damage").GetValue(strike);
+            int firstDamage = Damage(currentStrike.GetValue(player));
+            int firstFinisher = Damage(finisherStrike.GetValue(player));
+            player.Teleport(player.transform.position);
+            player.ResetTechniqueCooldown();
+            Check(player.TryTechniqueSkill(Vector2.right) && Mathf.Abs(player.TechniqueCooldownLeft - normal) < .001f
+                && firstDamage == 2 * Damage(currentStrike.GetValue(player))
+                && firstFinisher == 2 * Damage(finisherStrike.GetValue(player)), "First cast bonuses leaked or failed to double both strikes.");
+
+            player.Teleport(player.transform.position);
+            Check(player.EquipTechnique(TechniqueCatalog.IronSword), "Could not equip Iron Sword to test the duration bonus.");
+            effects.GetType().GetMethod("EndBattle", InstanceInternal).Invoke(effects, null);
+            QueuePlazaModifier(arena, "FirstTechniqueBoost");
+            player.ResetTechniqueCooldown();
+            Check(player.TryTechniqueSkill(Vector2.right), "Could not cast the empowered Iron Sword skill.");
+            float firstDuration = player.IronBodyTimeLeft;
+            player.ResetTechniqueCooldown();
+            Check(player.TryTechniqueSkill(Vector2.right) && player.IronBodyTimeLeft > 0
+                && Mathf.Approximately(firstDuration, 2 * player.IronBodyTimeLeft),
+                "Only the first Iron Sword skill must have double duration.");
+            Debug.Log("SECT_PLAZA_BATTLE_PASS: resource-free option, 30-second boons, first cast damage and Iron Sword duration.");
+        }
+
+        static void CheckSinglePlazaVisitor(SlashArena arena, string visitor)
+        {
+            var map = arena.Travel.ActiveMap;
+            var npc = map.transform.Find(visitor);
+            int portraits = 0;
+            foreach (Transform child in map.transform)
+                if (child.Find("场景形象") != null) portraits++;
+            var sceneSprite = npc != null ? npc.Find("场景形象")?.GetComponent<SpriteRenderer>()?.sprite : null;
+            Check(npc != null && portraits == 1 && sceneSprite != null
+                && AssetDatabase.GetAssetPath(sceneSprite).Contains("/SectNPCs/World/"),
+                "The map must spawn exactly one NPC with a purpose-drawn world sprite.");
+            Vector2 courtyardCenter = TravelMaps.SectPlazaCenter;
+            Check(Vector2.Distance(npc.position, map.Definition.Ground(courtyardCenter.x, courtyardCenter.y)) < .001f,
+                "The event NPC must stand in the center of the courtyard.");
+            float radius = arena.Player.GetComponent<CircleCollider2D>().radius;
+            Vector2 delta = (Vector2)npc.position - map.Definition.Entry;
+            foreach (var hit in Physics2D.CircleCastAll(map.Definition.Entry, radius, delta.normalized, delta.magnitude))
+                Check(!BlocksRoute(hit.collider, map), "The event NPC is blocked from the plaza entrance.");
+        }
+
+        static object InvokePlaza(SceneTravel travel, string method, params object[] arguments)
+            => typeof(SceneTravel).GetMethod(method, InstanceInternal).Invoke(travel, arguments);
+
+        static bool ChoosePlazaOption(SceneTravel travel, int option)
+            => (bool)InvokePlaza(travel, "TryChoosePlazaOption", option);
+
+        static void CheckPlazaSmithTrade(SlashArena arena)
+        {
+            var order = (System.Collections.IList)typeof(GameResources).GetProperty("PillOrder", InstanceInternal).GetValue(arena.Resources);
+            object white = FindPlazaTestPill("清毒散"), blue = FindPlazaTestPill("生津丹"), purple = FindPlazaTestPill("玄龟护体丹");
+            Check(order.Contains(white) && order.Contains(blue) && !(bool)InvokePlaza(arena.Travel, "TryOfferPlazaPill", white),
+                "The smith must reject a white pill.");
+            var assign = typeof(GameResources).GetMethod("TryAssignPotion", InstanceInternal);
+            Check((bool)assign.Invoke(arena.Resources, new[] { (object)0, blue }), "Could not equip the blue pill.");
+            Check((bool)InvokePlaza(arena.Travel, "TryOfferPlazaPill", blue) && order.Contains(white)
+                && !order.Contains(blue) && order.Contains(purple), "The smith did not exchange the correct pill.");
+            var slots = (System.Collections.IList)typeof(GameResources).GetProperty("PotionSlots", InstanceInternal).GetValue(arena.Resources);
+            Check(slots[0] == null, "Paying with the last copy left a stale quick slot.");
         }
 
         static bool BlocksRoute(Collider2D collider, TravelMapEnvironment map)

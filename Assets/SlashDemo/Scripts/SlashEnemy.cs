@@ -221,7 +221,12 @@ namespace SlashDemo
 
         internal bool TryTakeHit(int amount, Vector2 direction, float force, bool heavy = false, bool interrupt = true,
             bool critical = false, SlashPlayer attacker = null)
+            => TryTakeHitAndGetHealthLost(amount, direction, force, out _, heavy, interrupt, critical, attacker);
+
+        internal bool TryTakeHitAndGetHealthLost(int amount, Vector2 direction, float force, out int healthLost,
+            bool heavy = false, bool interrupt = true, bool critical = false, SlashPlayer attacker = null)
         {
+            healthLost = 0;
             if (!CanTakeHit) return false;
             if (amount > 0 && foxCombat?.TryGuardHit(attacker) == true)
             {
@@ -233,6 +238,7 @@ namespace SlashDemo
             int remaining = Mathf.Max(0, Health - amount);
             if (remaining == 0 && foxCombat != null && fox.AdvanceLife())
             {
+                healthLost = previousHealth;
                 maxHealth = Health = fox.LifeHealth;
                 flash = 0;
                 stunnedUntil = 0;
@@ -240,8 +246,9 @@ namespace SlashDemo
                 return true;
             }
             Health = finalBoss?.LimitHealthForTransition(remaining) ?? remaining;
-            if (trainingDummy && Health < previousHealth)
-                RecordTrainingHit(previousHealth - Health, Time.timeAsDouble);
+            healthLost = Mathf.Max(0, previousHealth - Health);
+            if (trainingDummy && healthLost > 0)
+                RecordTrainingHit(healthLost, Time.timeAsDouble);
             flash = 0.10f;
             // All enemies take damage without resetting attacks, poses or movement.
             // Keep force/interrupt arguments compatible with existing sword and skill callers.

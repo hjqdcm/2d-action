@@ -8,7 +8,7 @@ namespace SlashDemo
     {
         MaxHealth, Damage, Reduction, Move, Healing, AttackSpeed, ChargeReduction, DotReduction, HitRecovery,
         TechniqueCooldown, CritChance, DashCooldown, TechniqueDamage, HeavyDamage, DashDistance, UltimateDamage,
-        UltimateCooldown, CritDamage, NormalDamage, NormalReach, WaveDamage, WaveDistance, Count
+        UltimateCooldown, CritDamage, NormalDamage, NormalReach, WaveDamage, WaveDistance, LifeSteal, LowHealthLifeSteal, Count
     }
 
     enum PlayerAttackKind { Normal, Technique, Heavy, Ultimate, SwordTide, Secondary }

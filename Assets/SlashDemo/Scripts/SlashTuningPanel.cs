@@ -417,7 +417,7 @@ namespace SlashDemo
             s.scarTickDamageRatio = Slider(ref y, width, "每跳占重击伤害", s.scarTickDamageRatio * 100, 1, 100, 1, "%") / 100;
             s.scarExplosionRatio = Slider(ref y, width, "元婴 · 爆炸伤害比例", s.scarExplosionRatio * 100, 0, 300, 1, "%") / 100;
             s.scarHeavyBonus = Slider(ref y, width, "元婴 · 剑痕上重击增伤", s.scarHeavyBonus * 100, 0, 200, 1, "%") / 100;
-            GUI.Label(new Rect(0, y, width, 70), "剑痕在金丹且释放至少5层时产生，沿剑气实际飞行轨迹延伸。元婴的爆炸与重击增伤按境界解锁。切换功法请回书桌图鉴。", note);
+            GUI.Label(new Rect(0, y, width, 70), "剑痕在金丹且释放至少5层时产生，沿剑气实际飞行轨迹延伸。元婴的爆炸与重击增伤按境界解锁。可在洞府书桌或藏经阁切换功法，藏经阁每局限一次。", note);
         }
 
         void DrawIronActive(ref float y, float width)

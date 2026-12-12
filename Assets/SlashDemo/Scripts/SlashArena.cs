@@ -26,7 +26,10 @@ namespace SlashDemo
         internal bool BloodSaberDefeated { get; private set; }
         internal bool ThreeTailFoxDefeated { get; set; }
         internal CultivationRealm? LastScriptureLibraryRealm { get; set; }
+        internal bool ScriptureTechniqueSwitchUsed { get; set; }
         internal ScriptureStudy Scripture { get; } = new ScriptureStudy();
+        internal SectPlazaBattleEffects PlazaBattle { get; } = new SectPlazaBattleEffects();
+        internal SectPlazaRun PlazaRun { get; } = new SectPlazaRun();
         public int ServiceVisits { get; private set; }
         public bool ServicesUnlocked { get; private set; }
         internal IReadOnlyDictionary<AlchemyEntry, int> Pills => pills;
@@ -40,6 +43,14 @@ namespace SlashDemo
             var inventory = isTreasure ? treasures : pills;
             if (!inventory.TryGetValue(item, out int count) && !isTreasure) pillOrder.Add(item);
             inventory[item] = count + 1;
+        }
+
+        internal bool TryRemoveTreasure(AlchemyEntry item)
+        {
+            if (!treasures.TryGetValue(item, out int count) || count <= 0) return false;
+            if (count == 1) treasures.Remove(item);
+            else treasures[item] = count - 1;
+            return true;
         }
 
         internal bool CanAssignPotion(int slot, AlchemyEntry entry)
@@ -74,13 +85,39 @@ namespace SlashDemo
             entry = potionSlots[slot].Value;
             if (!pills.TryGetValue(entry, out int count) || count <= 0) return false;
             potionSlots[slot] = null;
+            RemovePill(entry, count);
+            return true;
+        }
+
+        internal bool TryOfferPill(AlchemyEntry entry)
+        {
+            if (!pills.TryGetValue(entry, out int count) || count <= 0) return false;
+            if (!CanAssignPotion(-1, entry))
+                for (int i = potionSlots.Length - 1; i >= 0; i--)
+                {
+                    if (!potionSlots[i].HasValue || !potionSlots[i].Value.Equals(entry)) continue;
+                    potionSlots[i] = null;
+                    break;
+                }
+            RemovePill(entry, count);
+            return true;
+        }
+
+        void RemovePill(AlchemyEntry entry, int count)
+        {
             if (count > 1) pills[entry] = count - 1;
             else
             {
                 pills.Remove(entry);
                 pillOrder.Remove(entry);
             }
-            return true;
+        }
+
+        internal int CreditSpiritStones(int amount)
+        {
+            int credited = Mathf.Min(amount, int.MaxValue - SpiritStones);
+            TryChangeSpiritStones(credited);
+            return credited;
         }
 
         public bool TryChangeSpiritStones(int delta)
@@ -126,7 +163,10 @@ namespace SlashDemo
             tribulationSpendingBaseline = 0;
             FoundationTribulationCleared = BloodSaberDefeated = ThreeTailFoxDefeated = false;
             LastScriptureLibraryRealm = null;
+            ScriptureTechniqueSwitchUsed = false;
             Scripture.Reset();
+            PlazaBattle.Reset();
+            PlazaRun.Reset();
             ServicesUnlocked = FinalBattleEnteredOnExhaustion = false;
         }
 
@@ -246,6 +286,11 @@ namespace SlashDemo
                 if (DemoInput.PausePressed) Travel.CloseShop();
                 return;
             }
+            if (Travel != null && Travel.IsPlazaDialogueOpen)
+            {
+                if (DemoInput.PausePressed) Travel.BackFromPlazaDialogue();
+                return;
+            }
             if (Travel != null && (Travel.IsLootChoiceOpen || Travel.IsChallengeDecisionOpen
                 || Travel.IsTribulationDecisionOpen || Travel.IsTreatmentOpen)) return;
             if (DemoInput.PausePressed && !Defeated)
@@ -256,7 +301,9 @@ namespace SlashDemo
             }
             if (Paused || Defeated) return;
             float dt = Time.deltaTime;
-            if (dt > 0 && InCombat) CombatTime += dt;
+            bool inCombat = InCombat;
+            Resources.PlazaBattle.UpdateBattle(inCombat, CombatTime);
+            if (dt > 0 && inCombat) CombatTime += dt;
             player.AdvancePills(CombatTime);
             int potionSlot = DemoInput.PotionSlotPressed;
             if (potionSlot >= 0 && !InputBlocked && player.IsAlive
@@ -304,7 +351,7 @@ namespace SlashDemo
 
         public void ReturnHome()
         {
-            if (!PauseMenuOpen) return;
+            if (!PauseMenuOpen || (Travel != null && Travel.PlazaEventsPending)) return;
             effects.Clear();
             if (Travel != null) Travel.ReturnHome();
             else
@@ -370,6 +417,7 @@ namespace SlashDemo
         internal void FinishPotionBattle()
         {
             player.ResetAlchemyBattle();
+            Resources.PlazaBattle.EndBattle();
             Resources.RefillPotionSlots();
         }
 

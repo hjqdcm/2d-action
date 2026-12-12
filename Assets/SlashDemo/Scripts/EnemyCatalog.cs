@@ -77,6 +77,7 @@ namespace SlashDemo
                 ("封路结界", "升起一面持续 5.5 秒的符墙，阻挡玩家通行。")),
 
             new EnemyCodexEntry("血刀邪修", "关底战场", CultivatorArt + "BloodSaberCultivator-Front-v3",
+                null, TreasureCatalog.BloodSaberPendant,
                 ("吸血（被动）", "对玩家造成伤害后，回复实际扣除气血量的 10 倍。"),
                 ("饮血横斩", "挥动血刀，横扫前方宽扇形区域。"),
                 ("贯血刀", "沿狭长直线劈出一道血色刀气。"),

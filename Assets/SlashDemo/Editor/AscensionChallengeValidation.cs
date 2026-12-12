@@ -38,11 +38,14 @@ namespace SlashDemo.Editor
         static readonly FieldInfo PrepareTime = typeof(AscensionCultivator).GetField("prepareTime", Private);
         static readonly FieldInfo CastWindup = typeof(AscensionCultivator).GetField("castWindup", Private);
         static readonly FieldInfo PlayerInvulnerability = typeof(SlashPlayer).GetField("invulnerability", Private);
+        static readonly PropertyInfo PendingSpiritStones = typeof(SceneTravel).GetProperty("ChallengePendingSpiritStones", Private);
+        static readonly PropertyInfo SettledSpiritStones = typeof(SceneTravel).GetProperty("LootSpiritStones", Private);
         static SlashArena arena;
         static SlashPlayer player;
         static SlashEnemy defeated;
         static EditorWindow view;
         static int stage, round, playerHealth, swings;
+        static int spiritStonesAtEntry, pendingSpiritStones;
         static double deadline, next;
         static Vector2 click;
         static Keyboard walkingKeyboard;
@@ -818,6 +821,13 @@ namespace SlashDemo.Editor
                 "Defeat did not open the choice before creating a portal.");
             Check(travel.ChallengeCompletedRounds == travel.ChallengeRound, "Victory did not record the completed fight.");
             Check(!travel.IsLootChoiceOpen, "A win offered loot before the challenge was settled.");
+            int currentPending = (int)PendingSpiritStones.GetValue(travel);
+            Check(currentPending - pendingSpiritStones is >= 15 and <= 35
+                && arena.Resources.SpiritStones == spiritStonesAtEntry,
+                "A victory did not accumulate 15–35 stones without crediting the balance.");
+            pendingSpiritStones = currentPending;
+            travel.EnemyDefeated(defeated);
+            Check((int)PendingSpiritStones.GetValue(travel) == pendingSpiritStones, "A victory was counted twice.");
             Check(arena.Paused && Time.timeScale == 0 && arena.InputBlocked && !arena.PauseMenuOpen
                 && !player.RequestAttack(Vector2.right), "Combat or the pause menu bypassed the challenge dialog.");
         }
@@ -825,6 +835,10 @@ namespace SlashDemo.Editor
         static void ClaimSettlementLoot(int wins)
         {
             var travel = arena.Travel;
+            int settledBalance = spiritStonesAtEntry + pendingSpiritStones;
+            Check(arena.Resources.SpiritStones == settledBalance && (int)PendingSpiritStones.GetValue(travel) == 0
+                && (int)SettledSpiritStones.GetValue(travel) == pendingSpiritStones,
+                "Settlement did not pay and display the accumulated stones.");
             VerifyStairGate(closed: false);
             var assembly = typeof(SlashArena).Assembly;
             var bonusMethod = typeof(SlashPlayer).GetMethod("AlchemyBonus", Private);
@@ -837,7 +851,17 @@ namespace SlashDemo.Editor
             foreach (var entry in catalog)
                 if ((string)entry.GetType().GetField("Name").GetValue(entry) == "刻星牌") { reward = entry; break; }
             Check(reward != null, "Deterministic treasure is missing from the catalog.");
-            for (int i = 0; i < wins; i++)
+            int skipped = wins > 1 ? 1 : 0;
+            if (skipped > 0)
+            {
+                object firstChoice = optionsProperty.GetValue(travel);
+                Check(travel.TrySkipLoot() && travel.IsLootChoiceOpen && arena.Paused && !travel.ShowPortalPrompt
+                    && !ReferenceEquals(firstChoice, optionsProperty.GetValue(travel)),
+                    "Skipping a treasure must advance exactly one choice and keep the remaining choices open.");
+                Check((float)bonusMethod.Invoke(player, new[] { ultimateDamage }) == initialBonus
+                    && arena.Resources.SpiritStones == settledBalance, "Skipping changed the player bonus or paid stones.");
+            }
+            for (int i = skipped; i < wins; i++)
             {
                 Check(travel.IsLootChoiceOpen && arena.Paused && !travel.ShowPortalPrompt,
                     "Settlement did not pause travel for the next treasure choice.");
@@ -848,10 +872,18 @@ namespace SlashDemo.Editor
                     "Settlement must accept exactly the three displayed choices.");
             }
             float currentBonus = (float)bonusMethod.Invoke(player, new[] { ultimateDamage });
-            Check(Mathf.Abs(currentBonus - initialBonus - wins * .05f) < .0001f,
+            Check(Mathf.Abs(currentBonus - initialBonus - (wins - skipped) * .05f) < .0001f,
                 "Claiming duplicate treasures did not add one bonus per reward.");
-            Check(!travel.IsLootChoiceOpen && !arena.Paused && !travel.TryClaimLoot(0),
+            Check(!travel.IsLootChoiceOpen && !arena.Paused && !travel.TryClaimLoot(0) && !travel.TrySkipLoot(),
                 "Settlement did not release the pause after exactly one reward per victory.");
+            Check(arena.Resources.SpiritStones == settledBalance, "Claiming treasures paid the stones again.");
+        }
+
+        static void RecordChallengeEntry()
+        {
+            spiritStonesAtEntry = arena.Resources.SpiritStones;
+            pendingSpiritStones = 0;
+            Check((int)PendingSpiritStones.GetValue(arena.Travel) == 0, "A new challenge inherited pending stones.");
         }
 
         static AscensionCultivator ReenterThroughPortal()
@@ -865,6 +897,7 @@ namespace SlashDemo.Editor
             travel.SelectDestination(TravelDestination.AscensionPlatform);
             var cultivator = CheckOpponent(1);
             Check(travel.ChallengeCompletedRounds == 0 && player.Health == health, "Reentry carried over the score or changed health.");
+            RecordChallengeEntry();
             return cultivator;
         }
 
@@ -930,6 +963,7 @@ namespace SlashDemo.Editor
                         arena.Travel.SelectDestination(TravelDestination.AscensionPlatform);
                         Check(arena.Resources.FortunePoints == 16 && arena.Resources.ServiceVisits == 0,
                             "First ascension trip must cost four points without unlocking services.");
+                        RecordChallengeEntry();
                         VerifyMapSize();
                         round = 1;
                         stage = 20;

@@ -46,12 +46,14 @@ namespace SlashDemo
         {
             var entries = AlchemyLoot.RollOptions(SellsTreasures ? TreasureCatalog.RandomPool : PillCatalog.All, realm, OfferCount);
             var stock = new (AlchemyEntry, int, bool)[entries.Length];
-            int priceFactor = SellsTreasures ? 2 : 1;
+            float priceFactor = SellsTreasures ? 1.5f : 1f;
             for (int i = 0; i < entries.Length; i++)
             {
                 var item = entries[i];
                 int basePrice = 50 * ((int)item.Quality + 1);
-                int price = Random.Range((basePrice - 10) * priceFactor, (basePrice + 10) * priceFactor + 1);
+                int minPrice = (int)((basePrice - 10) * priceFactor);
+                int maxPrice = (int)((basePrice + 10) * priceFactor);
+                int price = Random.Range(minPrice, maxPrice + 1);
                 stock[i] = (item, price, false);
             }
             return stock;

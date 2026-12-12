@@ -11,6 +11,7 @@ namespace SlashDemo
         public SlashEnemy Opponent { get; private set; }
         public int Round { get; private set; }
         public int CompletedRounds { get; private set; }
+        public int PendingSpiritStones { get; private set; }
         public bool HasNext => remaining.Count > 0;
 
         public AscensionChallenge()
@@ -38,7 +39,15 @@ namespace SlashDemo
         {
             if (defeated != Opponent || defeated.Alive || CompletedRounds == Round) return false;
             CompletedRounds = Round;
+            PendingSpiritStones += Random.Range(15, 36);
             return true;
+        }
+
+        public int TakePendingSpiritStones()
+        {
+            int stones = PendingSpiritStones;
+            PendingSpiritStones = 0;
+            return stones;
         }
 
         public void RemoveOpponent(SlashArena arena)
