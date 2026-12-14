@@ -473,6 +473,15 @@ namespace SlashDemo
             boss.skin.sprite = boss.frames[0];
             boss.walk = boss.skin.gameObject.AddComponent<HeroWalkMesh>();
             boss.walk.Initialize(boss.skin, boss.WalkRig(0), boss.CurrentWeapon.Gesture, fitStance: false);
+            // Fit the painted layers while the map is loading, before they can hitch a turn.
+            if (!usesBell)
+            {
+                for (int facing = 1; facing <= SaberFeet.Length; facing++)
+                {
+                    boss.SetFacing(facing % SaberFeet.Length);
+                    boss.walk.Refresh();
+                }
+            }
             if (boss.ShowsWorldHealth)
             {
                 DemoArt.Shape("HealthBack", go.transform, "Square", Vector2.zero, Vector2.one, new Color(.035f, .055f, .065f), 500);
@@ -517,7 +526,12 @@ namespace SlashDemo
             foreach (var line in warningLines)
                 DemoArt.StyleAttackWarning(line, .055f);
             skillEffects = new FinalBossSkillEffects(world, transform, UsesBell);
-            if (!UsesBell) cooldowns[BloodDaggerSlot] = BloodMistOpeningDelay;
+            if (!UsesBell)
+            {
+                cooldowns[BloodDaggerSlot] = BloodMistOpeningDelay;
+                // Prepare the boundary mask on entry, before the first attack.
+                arenaMist = new BloodArenaMist(GetComponentInParent<TravelMapEnvironment>());
+            }
             ApplyAttackTuning(arena.Tuning?.Settings ?? new SlashTuningSettings());
         }
 
@@ -1105,7 +1119,6 @@ namespace SlashDemo
             skillEffects.EndCharge();
             if (wave.Impact == ImpactStyle.ArenaMistTransition)
             {
-                arenaMist ??= new BloodArenaMist(GetComponentInParent<TravelMapEnvironment>());
                 arenaMist.Show();
                 BeginRecovery();
                 return;

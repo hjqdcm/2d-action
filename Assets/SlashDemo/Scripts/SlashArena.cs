@@ -381,7 +381,7 @@ namespace SlashDemo
             { child.gameObject.SetActive(false); Destroy(child.gameObject); }
             enemies.Clear();
             Resources.Reset();
-            player = CreatePlayer(actors, ManorEnvironment.SpawnPoint, character: character);
+            player = CreatePlayer(actors, ManorEnvironment.SpawnPoint, player == null || player.useContinuous3D, character);
             if (Tuning != null) Tuning.ApplyPlayer(player);
             player.EquipTechnique(equipped);
             CameraRig.target = player.transform;
@@ -552,7 +552,7 @@ namespace SlashDemo
             gameObject.AddComponent<SlashHUD>();
         }
 
-        public static SlashPlayer CreatePlayer(Transform parent, Vector2 position, bool continuous3D = false,
+        public static SlashPlayer CreatePlayer(Transform parent, Vector2 position, bool continuous3D = true,
             PlayableCharacter character = PlayableCharacter.Swordsman)
         {
             var go = new GameObject("Player - Swordsman");

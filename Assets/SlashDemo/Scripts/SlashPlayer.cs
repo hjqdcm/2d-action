@@ -30,6 +30,8 @@ namespace SlashDemo
             public float windupRatio, activeRatio, bladeWidth;
             [HideInInspector] public float stepDistance; // Retained only to read older serialized tuning.
             public int motionVersion;
+            [System.NonSerialized] internal bool technique;
+            internal bool IsWideNormal => action == SwordAction.WideCleave && !technique;
             public Strike(int damage, float reach, float arc, float duration, float knockback)
             { this.damage = damage; this.reach = reach; this.arc = arc; this.duration = duration; this.knockback = knockback; }
             public Strike(int damage, float reach, float arc, float duration, float knockback,
@@ -37,7 +39,7 @@ namespace SlashDemo
                 : this(damage, reach, arc, duration, knockback)
             {
                 this.action = action; this.windupRatio = windupRatio; this.activeRatio = activeRatio;
-                this.stepDistance = stepDistance; this.bladeWidth = bladeWidth; motionVersion = 5;
+                this.stepDistance = stepDistance; this.bladeWidth = bladeWidth; motionVersion = SwordMotion.MotionVersion;
             }
             public Strike Clone() => (Strike)MemberwiseClone();
         }
@@ -57,8 +59,8 @@ namespace SlashDemo
         [Range(1, 3)] public float trailHDRIntensity = 2.2f;
         public Strike[] strikes = SwordMotion.Defaults();
         [Header("Character appearance")]
-        [Tooltip("进入 Play 前选择。开启使用真正连续转向的立体原型；关闭恢复八方向贴图。")]
-        public bool useContinuous3D = false;
+        [Tooltip("进入 Play 前选择。开启使用连续转向的白衣剑客 3D 模型，关闭恢复原版八方向贴图。")]
+        public bool useContinuous3D = true;
         [Header("Drawing and sheathing")]
         [Min(0.01f)] public float drawDuration = 0.20f, sheathDuration = 0.26f;
         [Min(0)] public float sheathDelay = 0.18f;
@@ -327,7 +329,12 @@ namespace SlashDemo
         Vector2 previousAttackOrigin;
         float renderedElevation = -1, renderedScale = -1;
         bool swingSoundPlayed;
-        struct TrailPoint { public Vector2 tip, inner; public float born, life, intensity, heat; public bool heavy, closed; }
+        struct TrailPoint
+        {
+            public Vector2 tip, inner, sweepTip;
+            public float born, life, intensity, heat;
+            public bool heavy, closed, wideSweep;
+        }
         readonly List<TrailPoint> trail = new List<TrailPoint>(48);
         readonly CombatInputBuffer inputBuffer = new CombatInputBuffer();
         Vector2 queuedAim;
@@ -347,6 +354,8 @@ namespace SlashDemo
         float attackAge, lastAttackEnd = -10, dashRemaining, dashCooldownLeft, invulnerability, flash, ghostTimer;
         UnityEngine.Object recentRepeatableHitSource;
         bool queued;
+        float incomingBlend, outgoingBlend;
+        bool drewIntoCut;
 
         void Awake()
         {
@@ -364,7 +373,7 @@ namespace SlashDemo
             colors = new Color[renderers.Length];
             for (int i = 0; i < colors.Length; i++) colors[i] = renderers[i].color;
             Health = maxHealth;
-            for (int i = 0; i < strikes.Length; i++) SwordMotion.UpgradeLegacy(strikes[i], i);
+            SwordMotion.UpgradeCombo(strikes);
             ConfigureWeapon();
             AnimateSword();
         }
@@ -522,7 +531,7 @@ namespace SlashDemo
                                 else if (queued)
                                 {
                                     queued = false;
-                                    BeginAttack(queuedAim, queuedSegment);
+                                    BeginAttack(queuedAim, queuedSegment, outgoingBlend);
                                     queuedSegment = -1; queuedExplicit = false;
                                 }
                             }
@@ -546,7 +555,10 @@ namespace SlashDemo
                     ? 0.55f + 0.45f * Mathf.Sin(Time.time * 55) : 1);
             // Consume thawed commands before ageing the window, including after a long frame.
             inputBuffer.Advance(Time.unscaledDeltaTime, arena.Effects.Frozen);
-            appearance.AdvanceLocomotion(body.position, dt, IsDashing, arena.View);
+            // The camera follows the interpolated transform. Advance the gait from
+            // that same position so the feet and cloth also move on render frames
+            // that fall between physics steps.
+            appearance.AdvanceLocomotion(transform.position, dt, IsDashing, arena.View);
             if (IsCharging && equipment.Ready)
                 AddHeavyTrail(SwordMotion.HeavyPose(ChargeProgress, false, 0, 0, Time.time), Aim, Time.time, 0.26f, 0.3f, 0);
             AnimateSword();
@@ -580,12 +592,20 @@ namespace SlashDemo
         {
             // Holding the button must not replace a deliberate fourth press.
             if (queued && queuedExplicit && !explicitPress) return;
+            if (!queued && IsAttacking && ComboIndex < 2 && next == ComboIndex + 1 && next < strikes.Length)
+            {
+                float end = CurrentStrike.windupRatio + CurrentStrike.activeRatio;
+                outgoingBlend = 1 - Mathf.SmoothStep(0,1,Mathf.InverseLerp(end,1,attackAge / CurrentStrike.duration));
+            }
             queued = true; queuedSegment = next; queuedExplicit = explicitPress;
             queuedAim = direction.sqrMagnitude > 0.001f ? direction.normalized : Aim;
         }
 
-        void BeginAttack(Vector2 direction, int segment)
+        void BeginAttack(Vector2 direction, int segment, float link = 0)
         {
+            drewIntoCut = !equipment.Ready && appearance.Continuous3D;
+            incomingBlend = link;
+            outgoingBlend = 0;
             techniqueCombo.ExpireStacks(Time.time);
             if (Time.time - lastAttackEnd > comboResetTime && !IsAttacking) techniqueCombo.ResetSequence();
             // Recheck the combo window when starting the fourth strike.
@@ -675,6 +695,7 @@ namespace SlashDemo
             TechniqueConsumedStacks = techniqueCombo.ConsumeStacks(Time.time);
             skillSettings = FlowingCloud.Clone();
             skillFinisherStrike = skillSettings.EnsureFinisher(strikes[Mathf.Min(2, strikes.Length - 1)]).Clone();
+            skillFinisherStrike.technique = true;
             skillFinisherStrike.damage = Mathf.RoundToInt(skillFinisherStrike.damage * damageMultiplier) * cast.EffectMultiplier;
             IsTechniqueFinisher = false;
             skillWidth = skillSettings.ActiveWidth(TechniqueConsumedStacks);
@@ -687,7 +708,7 @@ namespace SlashDemo
             swingTreasureAttack = BeginTreasureAttack(PlayerAttackKind.Technique, swingBaseDamage);
             activeStrike = new Strike(Mathf.RoundToInt(swingBaseDamage * damageMultiplier) * cast.EffectMultiplier, skillSettings.activeReach, 115,
                 Mathf.Max(skillSettings.activeDuration, skillSettings.rushDuration), skillSettings.activeKnockback,
-                SwordAction.Cleave, 0.10f, 0.50f, 0, 0.12f);
+                SwordAction.Cleave, 0.10f, 0.50f, 0, 0.12f) { technique = true };
             attackAge = 0; previousAttackOrigin = body.position;
             swingSoundPlayed = false;
             IsAttacking = IsTechniqueActive = true;
@@ -1020,7 +1041,8 @@ namespace SlashDemo
                     attackAim, enemy.transform.position, enemy.Radius, out _)) continue;
                 hitThisSwing.Add(enemy);
                 Vector2 side = new Vector2(-attackAim.y, attackAim.x);
-                Vector2 direction = attackAim + side * (strike.action == SwordAction.ReverseCleave ? 0.2f : strike.action == SwordAction.Cleave ? -0.12f : 0);
+                float lateral = strike.technique ? .12f : .16f;
+                Vector2 direction = attackAim + side * (strike.action == SwordAction.ReverseCleave ? lateral : strike.action == SwordAction.Cleave ? -lateral : 0);
                 bool landed = DealHit(enemy, strike.damage, direction.normalized, strike.knockback,
                     strike.action == SwordAction.WideCleave,
                     IsTechniqueActive ? PlayerAttackKind.Technique : PlayerAttackKind.Normal,
@@ -1551,12 +1573,31 @@ namespace SlashDemo
                 float t = Mathf.Lerp(start, end, i / (float)count);
                 float born = Time.time - (currentAge - t * s.duration) / strikeRate;
                 if (trail.Count > 0 && born <= trail[trail.Count - 1].born + 0.0001f) continue;
-                var pose = SwordMotion.EvaluateAttack(s, t);
                 float rootT = Mathf.InverseLerp(previousAge, currentAge, t * s.duration);
                 Vector2 origin = Vector2.Lerp(previousAttackOrigin, body.position, rootT);
-                trail.Add(new TrailPoint { tip = origin + SwordMotion.ToWorld(pose.tip, attackAim),
-                    inner = origin + SwordMotion.ToWorld(Vector2.Lerp(pose.grip, pose.tip, 0.76f), attackAim),
-                    born = born, intensity = 1 });
+                Vector2 tip, inner, sweepTip = default;
+                bool wideSweep = appearance.Continuous3D && s.IsWideNormal;
+                if (wideSweep)
+                {
+                    var model = appearance.ContinuousModel;
+                    Vector2 edge = SwordMotion.ToWorld(SwordMotion.EvaluateAttack(s,t).tip, attackAim);
+                    Vector3 center = (Vector3)origin + model.SweepHeight * ObliqueProjection.GroundNormal;
+                    inner = model.EffectPoint(center + (Vector3)(edge * .56f));
+                    tip = model.EffectPoint(center + (Vector3)edge);
+                    var pose = SwordMotion.EvaluateCombo(s,t,incomingBlend,0);
+                    model.BladeTrail(pose,attackAim,origin,out _,out sweepTip);
+                }
+                else
+                {
+                    var pose = SwordMotion.EvaluateAttack(s,t);
+                    tip = origin + SwordMotion.ToWorld(pose.tip,attackAim);
+                    inner = origin + SwordMotion.ToWorld(Vector2.Lerp(pose.grip,pose.tip,.76f),attackAim);
+                }
+                trail.Add(new TrailPoint {
+                    tip = tip, inner = inner, born = born, intensity = wideSweep ? .82f : 1,
+                    wideSweep = wideSweep, sweepTip = sweepTip,
+                    life = wideSweep ? Mathf.Clamp(trailLifetime, .10f, .14f) * 1.55f : 0
+                });
             }
             if (trail.Count > 80) trail.RemoveRange(0, trail.Count - 80);
         }
@@ -1580,8 +1621,10 @@ namespace SlashDemo
         void AddHeavyTrail(SwordMotion.Pose pose, Vector2 facing, float born, float life, float intensity, float heat)
         {
             if (trail.Count > 0 && born <= trail[trail.Count - 1].born + 0.00001f) return;
-            trail.Add(new TrailPoint { tip = body.position + SwordMotion.ToWorld(pose.tip, facing),
-                inner = body.position + SwordMotion.ToWorld(Vector2.Lerp(pose.grip, pose.tip, 0.72f), facing),
+            Vector2 tip = body.position + SwordMotion.ToWorld(pose.tip, facing);
+            Vector2 inner = body.position + SwordMotion.ToWorld(Vector2.Lerp(pose.grip, pose.tip, .72f), facing);
+            if (appearance.Continuous3D) appearance.ContinuousModel.BladeTrail(pose,facing,transform.position,out inner,out tip);
+            trail.Add(new TrailPoint { tip = tip, inner = inner,
                 born = born, life = life, intensity = intensity, heavy = true, heat = heat });
             if (trail.Count > 80) trail.RemoveAt(0);
         }
@@ -1603,8 +1646,11 @@ namespace SlashDemo
                 Color c = point.heavy ? Color.Lerp(new Color(0.77f, 0.92f, 1), new Color(1, 0.79f, 0.40f),
                     Mathf.InverseLerp(0.65f, 1, point.heat)) : baseColor;
                 var view = arena.View;
-                Vector3 tip = transform.InverseTransformPoint(view.LiftPoint(point.tip, view.WeaponHeight));
                 float u = Mathf.InverseLerp(trail[0].born, trail[trail.Count - 1].born, point.born);
+                // Curl the leading edge of the wide ribbon back to the moving tip.
+                if (point.wideSweep)
+                    point.tip = Vector2.Lerp(point.tip, point.sweepTip, Mathf.SmoothStep(0, 1, (u - .76f) / .24f));
+                Vector3 tip = transform.InverseTransformPoint(view.LiftPoint(point.tip, view.WeaponHeight));
                 float crescent = point.closed ? 1 : CombatFeedbackMath.TrailCrescent(u, trailCrescentPower);
                 float taper = (0.35f + 0.65f * alpha) * crescent;
                 Vector2 groundInner = Vector2.Lerp(point.tip, point.inner, taper);
@@ -1655,7 +1701,9 @@ namespace SlashDemo
             renderedElevation = arena.View.elevation;
             renderedScale = arena.View.characterScale;
             var s = IsAttacking ? CurrentStrike : strikes[0];
-            var pose = SwordMotion.Evaluate(s, IsAttacking ? attackAge / s.duration : 1);
+            var pose = IsAttacking && !IsTechniqueActive && appearance.Continuous3D
+                ? SwordMotion.EvaluateCombo(s,attackAge / s.duration,incomingBlend,queued ? outgoingBlend : 0)
+                : SwordMotion.Evaluate(s, IsAttacking ? attackAge / s.duration : 1);
             if (IsHeavyBusy)
             {
                 pose = SwordMotion.HeavyPose(ChargeProgress, heavyRelease.Active, heavyRelease.SweepProgress,
@@ -1694,7 +1742,7 @@ namespace SlashDemo
                 meshCombat ? 0 : CombatFeedbackMath.ProjectLean(pose.lean, facing));
             appearance.SetFacing(facing, pose.bladeLength, arena.View.elevation);
             appearance.SetWeaponCharge(IsCharging && equipment.Ready ? ChargeProgress : 0);
-            if (IsCharging && equipment.Ready)
+            if (IsCharging && equipment.Ready && !appearance.Continuous3D)
                 arena.Effects.SetChargeTarget(body.position + SwordMotion.ToWorld(pose.tip, facing), ChargeProgress);
             appearance.SetCombatPose(pose, IsAttacking || IsHeavyBusy || IsUltimateActive, IsDashing, Time.deltaTime, facing, arena.View);
             bool backFacing = appearance.Ready ? appearance.IsBackFacing : facing.y > 0.3f;
@@ -1714,8 +1762,9 @@ namespace SlashDemo
             int direction = appearance.Ready && appearance.FacingIndex >= 0 ? appearance.FacingIndex : HeroFacingMath.Direction(facing);
             // Painted shoulders are screen-left/right; fallback shoulders are anatomical left/right.
             bool mainOnLeft = !appearance.Continuous3D && appearance.Ready && HeroArmMath.RightHandOnScreenLeft(direction);
-            float singleHandWeight = HeroArmMath.SingleHandWeight(IsAttacking, ComboIndex, IsHeavyBusy, equipment.Ready,
-                IsAttacking ? attackAge / s.duration : 1, s.windupRatio);
+            float singleHandWeight = HeroArmMath.SingleHandWeight(IsAttacking && !IsTechniqueActive && !IsUltimateActive,
+                ComboIndex, IsHeavyBusy, equipment.Ready, IsAttacking ? attackAge / s.duration : 1, s.windupRatio, s.activeRatio,
+                drewIntoCut ? 1 : incomingBlend, queued ? outgoingBlend : 0);
             Vector3 left = appearance.Continuous3D ? appearance.ContinuousModel.LeftShoulder : appearance.Ready ? visual.TransformPoint(appearance.Shoulder(true)) : armRig.TransformPoint(shoulderL);
             Vector3 right = appearance.Continuous3D ? appearance.ContinuousModel.RightShoulder : appearance.Ready ? visual.TransformPoint(appearance.Shoulder(false)) : armRig.TransformPoint(shoulderR);
             Vector3 mainWorld = armRig.TransformPoint(mainHand), supportWorld = armRig.TransformPoint(offHand);
@@ -1768,10 +1817,13 @@ namespace SlashDemo
             trailRenderer.sortingOrder = orders.trail;
             if (appearance.Continuous3D)
             {
-                appearance.ContinuousModel.BuildFrame(mainWorld, supportWorld, swordPivot.position,
-                    transform.TransformPoint((Vector3)SwordMotion.ToWorld(pose.tip, facing) + lift),
-                    scabbardRig.position, scabbardRig.right, equipment.ScabbardVisible, singleHandWeight);
-                // Arms, blade and torso occlude each other inside one depth-sorted 3D mesh.
+                appearance.ContinuousModel.BuildFrame(equipment.ScabbardVisible, singleHandWeight, equipment.Amount);
+                if (IsCharging && equipment.Ready)
+                {
+                    var model = appearance.ContinuousModel;
+                    arena.Effects.SetChargeTarget(model.EffectPoint(model.WorldTip), ChargeProgress);
+                }
+                // Arms, blade and torso occlude each other inside one depth-tested 3D mesh.
                 trailRenderer.sortingOrder = 30;
             }
             DrawTrail();

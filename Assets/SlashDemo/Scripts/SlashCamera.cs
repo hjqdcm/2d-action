@@ -24,11 +24,11 @@ namespace SlashDemo
 
         void ApplyView(Vector2 jitter)
         {
-            transform.rotation = view.Rotation;
+            Quaternion rotation = view.Rotation;
             // Follow the body's center exactly, including teleports and respawns.
             Vector3 focus = target != null ? target.position + view.Up * view.BodyLift : Vector3.zero;
-            transform.position = focus - ObliqueProjection.Forward(view.elevation) * 20
-                + transform.right * jitter.x + transform.up * jitter.y;
+            Vector3 offset = rotation * new Vector3(jitter.x, jitter.y, -20);
+            transform.SetPositionAndRotation(focus + offset, rotation);
             worldCamera.orthographic = true;
             float groundDepth = ObliqueProjection.DepthScale(view.elevation) * 5.6f;
             float baseSize = Mathf.Max(groundDepth + 1.75f, 12 / Mathf.Max(0.1f, worldCamera.aspect)) / view.zoom;

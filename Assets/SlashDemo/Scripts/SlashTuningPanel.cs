@@ -239,12 +239,12 @@ namespace SlashDemo
         {
             strikeIndex = GUI.Toolbar(new Rect(0, y, width, 32), strikeIndex, new[] { "第一段", "第二段", "第三段" }, button);
             y += 42;
-            var s = Settings.strikes[strikeIndex];
-            GUI.Label(new Rect(0, y, width, 32), new[] { "前方劈砍", "前方反向劈砍", "前方大范围劈砍" }[strikeIndex], heading);
+            var s = Settings.strikes[strikeIndex == 1 ? 0 : strikeIndex];
+            GUI.Label(new Rect(0, y, width, 32), new[] { "左上往右下斜劈（前两段共用参数）", "右上往左下斜劈（前两段共用参数）", "前方单手大横劈" }[strikeIndex], heading);
             y += 48;
             s.damage = Mathf.RoundToInt(Slider(ref y, width, "伤害", s.damage, 1, 200, 1));
             s.reach = Slider(ref y, width, "攻击距离", s.reach, 0.5f, 4.5f, 0.05f);
-            s.arc = Slider(ref y, width, "挥剑幅度", s.arc, 30, 170, 5, "°");
+            s.arc = Slider(ref y, width, "挥剑幅度", s.arc, 30, 170, strikeIndex < 2 ? .5f : 5, "°");
             s.bladeWidth = Slider(ref y, width, "剑刃判定宽度", s.bladeWidth, 0.04f, 0.4f, 0.01f);
             s.duration = Slider(ref y, width, "每刀总时长", s.duration, 0.2f, 1.2f, 0.01f, " s");
             s.windupRatio = Slider(ref y, width, "起手占比", s.windupRatio, 0.1f, 0.45f, 0.01f);

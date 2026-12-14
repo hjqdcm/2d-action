@@ -7,24 +7,56 @@ namespace SlashDemo
     // Physical sword motion has a fixed length; sword light and collision share the attack envelope.
     public static class SwordMotion
     {
+        public const int MotionVersion = 7;
         public struct Pose
         {
             public Vector2 grip, tip, bodyOffset;
             public float angle, bladeLength, lean;
+            public float handLift, bladePitch, cutWeight, cutTilt;
+            public float finishWeight;
+            public Vector3 freeArm;
             public bool kinetic, headLock;
             public float hipPhase, torsoPhase, shoulderPhase, swordPhase;
             public float torsoShear, shoulderShear, torsoTurn, shoulderTurn, sink;
         }
 
+        static SlashPlayer.Strike DiagonalCut(SwordAction direction)
+            => new SlashPlayer.Strike(24, 2, 117.5f, .29f, 5.5f, direction, .23f, .39f, 0, .10f);
+
         public static SlashPlayer.Strike[] Defaults() => new[] {
-            new SlashPlayer.Strike(22, 2, 90, 0.28f, 5, SwordAction.Cleave, 0.24f, 0.38f, 0, 0.10f),
-            new SlashPlayer.Strike(26, 2, 145, 0.30f, 6, SwordAction.ReverseCleave, 0.22f, 0.40f, 0, 0.10f),
-            new SlashPlayer.Strike(40, 2, 170, 0.43f, 10, SwordAction.WideCleave, 0.28f, 0.36f, 0, 0.16f)
+            DiagonalCut(SwordAction.Cleave),
+            DiagonalCut(SwordAction.ReverseCleave),
+            new SlashPlayer.Strike(40, 2, 160, 0.43f, 10, SwordAction.WideCleave, 0.28f, 0.36f, 0, 0.16f)
         };
 
-        public static void UpgradeLegacy(SlashPlayer.Strike strike, int slot)
+        // Older saves stored two independently tuned cuts. Merge them once.
+        // Both F1 tabs edit the first cut from then on.
+        public static void UpgradeCombo(SlashPlayer.Strike[] strikes)
         {
-            if (strike.motionVersion >= 5) return;
+            bool merge = strikes.Length >= 2 && (strikes[0].motionVersion < 7 || strikes[1].motionVersion < 7);
+            for (int i = 0; i < strikes.Length; i++) UpgradeLegacy(strikes[i], i);
+            if (strikes.Length < 2) return;
+            var first = strikes[0];
+            var second = strikes[1];
+            if (merge)
+            {
+                first.damage = Mathf.RoundToInt((first.damage + (float)second.damage) * .5f);
+                first.reach = (first.reach + second.reach) * .5f;
+                first.arc = (first.arc + second.arc) * .5f;
+                first.duration = (first.duration + second.duration) * .5f;
+                first.knockback = (first.knockback + second.knockback) * .5f;
+                first.windupRatio = (first.windupRatio + second.windupRatio) * .5f;
+                first.activeRatio = (first.activeRatio + second.activeRatio) * .5f;
+                first.bladeWidth = (first.bladeWidth + second.bladeWidth) * .5f;
+            }
+            first.action = SwordAction.Cleave;
+            strikes[1] = first.Clone();
+            strikes[1].action = SwordAction.ReverseCleave;
+        }
+
+        public static void UpgradeLegacy(SlashPlayer.Strike strike, int slot, bool technique = false)
+        {
+            if (strike.motionVersion >= MotionVersion) return;
             var d = Defaults()[Mathf.Clamp(slot, 0, 2)];
             if (strike.motionVersion < 3)
             {
@@ -44,16 +76,17 @@ namespace SlashDemo
                     strike.bladeWidth = Mathf.Max(d.bladeWidth, strike.bladeWidth);
                 }
             }
-            // Restore the previous finisher for saves made during the discarded raised/lowered combo.
-            if (strike.motionVersion == 4 && slot == 2 && Mathf.Approximately(strike.arc, 190)) strike.arc = d.arc;
-            strike.motionVersion = 5;
+            if (slot == 2 && !technique && strike.motionVersion < 6 && (Mathf.Approximately(strike.arc, 170)
+                || (strike.motionVersion == 4 && Mathf.Approximately(strike.arc, 190))))
+                strike.arc = d.arc;
+            strike.motionVersion = MotionVersion;
         }
 
         static float Ease(float t) { t = Mathf.Clamp01(t); return t * t * (3 - 2 * t); }
 
         public static readonly Vector2 CarryGrip = new Vector2(0.04f, -0.24f);
         public const float CarryAngle = -122, CarryLength = 0.72f;
-        public const float BladeLength = 1.3f;
+        public const float BladeLength = CarryLength;
         public const float ExtractFraction = 0.72f;
 
         public static Vector2 CarryAxisInView(Vector2 facing, float elevation, int previous = -1)
@@ -94,7 +127,8 @@ namespace SlashDemo
         }
 
         static float PhaseScale(SlashPlayer.Strike strike) => Mathf.Min(1, strike.activeRatio / 0.38f);
-        public static float SwingStart(SlashPlayer.Strike strike) => strike.windupRatio + 0.16f * PhaseScale(strike);
+        public static float SwingStart(SlashPlayer.Strike strike) => strike.IsWideNormal
+            ? strike.windupRatio : strike.windupRatio + 0.16f * PhaseScale(strike);
         static float Drive(float t, float start, float end) => Ease((t - start) / Mathf.Max(0.01f, end - start));
         static float Load(float t, float windup, float delay) => Drive(t, delay, windup);
         static float Rebound(float t)
@@ -150,6 +184,11 @@ namespace SlashDemo
                 }
             }
             p.lean = p.torsoTurn;
+            // Level the mesh during the anticipation, before HeavySweep moves.
+            float high = release ? 1 - Drive(sweep,0,.25f) : load;
+            p.cutWeight = release ? (1 - high) * (1 - Ease(recovery)) : 0;
+            p.handLift = .15f * high;
+            p.bladePitch = 28 * high;
             p.grip += p.bodyOffset;
             p.tip = p.grip + DemoArt.Direction(p.angle) * p.bladeLength;
             return p;
@@ -165,6 +204,103 @@ namespace SlashDemo
         public static Pose Evaluate(SlashPlayer.Strike strike, float normalizedTime)
             => EvaluatePose(strike, normalizedTime, false);
 
+        // A queued cut shares one pose on the boundary between recovery and
+        // the next windup. Late inputs retain however much recovery has played.
+        public static Pose EvaluateCombo(SlashPlayer.Strike strike, float time, float incoming, float outgoing)
+        {
+            Pose p = Evaluate(strike, time);
+            if (strike.action == SwordAction.Cleave || strike.action == SwordAction.ReverseCleave)
+                DiagonalPose(ref p, strike, Mathf.Clamp01(time));
+            if (strike.IsWideNormal) HorizontalFinish(ref p, strike, Mathf.Clamp01(time));
+            float end = strike.windupRatio + strike.activeRatio;
+            bool entering = time < strike.windupRatio;
+            float blend = entering ? incoming * (1 - Drive(time,0,strike.windupRatio))
+                                   : outgoing * Drive(time,end,1);
+            if (blend <= 0) return p;
+            float side = strike.action == SwordAction.ReverseCleave ? -1 : 1;
+            if (entering) side = -side;
+            Vector2 hands = p.grip - p.bodyOffset;
+            p.bodyOffset = Vector2.Lerp(p.bodyOffset,Vector2.zero,blend);
+            p.sink = Mathf.Lerp(p.sink,-.064f,blend);
+            // Carry the right wrist up on the side where the previous cut ended.
+            Vector2 join = side > 0 ? new Vector2(.33f,-.26f) : new Vector2(.34f,.185f);
+            p.grip = p.bodyOffset + Vector2.Lerp(hands,join,blend);
+            p.angle = Mathf.Lerp(p.angle,side > 0 ? -61 : 49,blend);
+            p.cutWeight = Mathf.Clamp01(p.cutWeight + blend);
+            p.cutTilt += (side > 0 ? 12 : -8) * blend;
+            p.torsoTurn = Mathf.Lerp(p.torsoTurn,12 * side,blend);
+            p.shoulderTurn = Mathf.Lerp(p.shoulderTurn,10 * side,blend);
+            p.lean = p.torsoTurn;
+            p.tip = p.grip + DemoArt.Direction(p.angle) * p.bladeLength;
+            return p;
+        }
+
+        static readonly Vector3 TuckedPalm = new Vector3(.045f,-.315f,.18f);
+        static readonly Vector3 OpenElbow = new Vector3(-.17f,-.285f,.115f);
+
+        static void DiagonalPose(ref Pose p, SlashPlayer.Strike strike, float t)
+        {
+            bool reverse = strike.action == SwordAction.ReverseCleave;
+            float sign = reverse ? -1 : 1;
+            float start = strike.windupRatio, end = start + strike.activeRatio;
+            float hands = Drive(t,start,end);
+            float weight = p.cutWeight;
+            p.cutTilt = -38 * sign * weight;
+            // Lead with the shoulder and let the wrist extend through the middle
+            // of the cut. Keep the entire path in the original diagonal plane.
+            float forward = Mathf.Sin(Mathf.PI * hands);
+            float across = sign * (1 - 2 * hands);
+            p.grip += new Vector2(-.015f + .012f * forward, .042f * across - .025f) * weight;
+            p.torsoTurn += sign * Mathf.Lerp(-11,5,p.torsoPhase) * weight;
+            p.shoulderTurn += sign * Mathf.Lerp(-8,3,p.shoulderPhase) * weight;
+            p.lean = p.torsoTurn;
+            p.tip = p.grip + DemoArt.Direction(p.angle) * p.bladeLength;
+
+            // The free elbow trails the chest. Tuck the fist below the crossing
+            // forearm and open out as the right hand moves away from the ribs.
+            float follow = Drive(t, start + .12f * strike.activeRatio, Mathf.Lerp(end,1,.16f));
+            p.freeArm = Vector3.Lerp(TuckedPalm, OpenElbow, reverse ? 1-follow : follow);
+            // Leave daylight between the sleeves in the overhead view.
+            p.freeArm.x -= .12f * weight * (reverse ? follow : 1-follow);
+            p.freeArm.y -= .035f * Mathf.Sin(Mathf.PI * follow);
+        }
+
+        static float SweepAngle(SlashPlayer.Strike strike, float progress)
+            => Mathf.Clamp(strike.arc, 30, 170) * (.5f - progress);
+
+        static void HorizontalFinish(ref Pose p, SlashPlayer.Strike strike, float t)
+        {
+            float start = strike.windupRatio, end = start + strike.activeRatio;
+            float weight = Drive(t, 0, start) * (1 - Drive(t, end, 1));
+            float sweep = Drive(t, start, end);
+            p.swordPhase = sweep;
+            float angle = SweepAngle(strike, sweep);
+            float extension = Mathf.Sin(Mathf.PI * sweep);
+            float torso = Drive(t, start * .76f, end);
+            float shoulders = Drive(t, start * .91f, Mathf.Lerp(end, 1, .10f));
+            p.finishWeight = p.cutWeight = weight;
+            p.cutTilt = 0;
+            p.angle = Mathf.Lerp(-25, angle, weight);
+            p.bodyOffset = new Vector2((Mathf.Lerp(-.045f,.06f,torso) + .08f*extension)*weight, 0);
+            p.sink = -(.068f + .064f*extension)*weight;
+            p.torsoTurn = Mathf.Lerp(-25, 17, torso)*weight;
+            p.shoulderTurn = Mathf.Lerp(-18, 15, shoulders)*weight;
+            p.torsoShear = Mathf.Lerp(-.09f,.10f,torso)*weight;
+            p.shoulderShear = p.torsoShear;
+            p.lean = p.torsoTurn;
+            // The right arm starts across the chest and opens out beyond the right shoulder.
+            Vector2 heading = DemoArt.Direction(angle);
+            Vector2 arc = new Vector2(.205f + .35f*heading.x, .435f*heading.y - .074f);
+            p.grip = p.bodyOffset + Vector2.Lerp(new Vector2(.39f,-.06f), arc, weight);
+            p.tip = p.grip + DemoArt.Direction(p.angle) * p.bladeLength;
+            // Chest-local palm target. Tuck under the crossing arm, then let the
+            // elbow lead the hand back to the waist a beat after the shoulders.
+            float follow = Drive(t, start, Mathf.Lerp(end,1,.19f));
+            p.freeArm = Vector3.Lerp(TuckedPalm,
+                new Vector3(-.15f,-.285f,.115f), follow);
+            p.freeArm.x -= .055f * Mathf.Sin(Mathf.PI * follow);
+        }
+
         // Keep range tuning in the energy envelope, never in the physical weapon or hand reach.
         public static Pose EvaluateAttack(SlashPlayer.Strike strike, float normalizedTime)
             => EvaluatePose(strike, normalizedTime, true);
@@ -176,7 +312,7 @@ namespace SlashDemo
             float windup = strike.windupRatio, end = windup + strike.activeRatio;
             bool reverse = strike.action == SwordAction.ReverseCleave;
             bool wide = strike.action == SwordAction.WideCleave;
-            float scale = energy ? strike.reach / (wide ? 2.65f : reverse ? 1.9f : 1.85f) : 1;
+            float scale = energy ? strike.reach / (wide ? 2.65f : 1.85f) : 1;
             var rest = new Vector2(0.22f, -0.06f);
             Vector2 ready = reverse ? new Vector2(0.18f, -0.30f) : new Vector2(0.14f, 0.30f);
             float startAngle = (reverse ? -1 : 1) * Mathf.Clamp(strike.arc, 30, 170) * 0.5f;
@@ -187,7 +323,17 @@ namespace SlashDemo
             pose.hipPhase = Drive(t, windup, end);
             pose.torsoPhase = Drive(t, windup + 0.05f * phaseScale, end);
             pose.shoulderPhase = Drive(t, windup + 0.10f * phaseScale, end);
-            pose.swordPhase = Drive(t, SwingStart(strike), end);
+            pose.swordPhase = Drive(t, windup + .16f * phaseScale, end);
+            // Trail and collision use the same radius. Reversing a diagonal cut
+            // changes only the order in which the arc is sampled.
+            if (energy && !strike.technique)
+            {
+                if (wide) pose.swordPhase = Drive(t, windup, end);
+                pose.angle = stroke * SweepAngle(strike, pose.swordPhase);
+                pose.bladeLength = strike.reach;
+                pose.tip = DemoArt.Direction(pose.angle) * strike.reach;
+                return pose;
+            }
             Vector2 finish = reverse ? new Vector2(0.48f, 0.18f) : new Vector2(0.48f, -0.18f);
             rest *= scale;
             ready *= scale;
@@ -238,6 +384,24 @@ namespace SlashDemo
             pose.lean = pose.torsoTurn;
             // Leave room for the abdomen, including the support hand behind the grip.
             pose.grip.x += 0.17f;
+            if (!energy)
+            {
+                // The hands describe a shallow arc before the tip catches up.
+                // Keep the original contact window and range in EvaluateAttack.
+                float load = Drive(t, 0, windup);
+                float hands = Drive(t, windup, end);
+                float travel = Mathf.InverseLerp(windup, end, t);
+                float swing = Ease(travel * travel);
+                float settle = Drive(t, end, 1);
+                float follow = Mathf.Sin(Mathf.PI * settle);
+                float weight = load * (1 - settle);
+                float across = (2 * hands - 1) * stroke;
+                var arc = new Vector2(.33f + .145f * Mathf.Sin(Mathf.PI * hands), -.223f * across);
+                pose.grip = Vector2.Lerp(new Vector2(.39f, -.06f), arc, weight);
+                pose.grip.x += .035f * follow;
+                pose.angle = Mathf.Lerp(-25, Mathf.Lerp(startAngle, endAngle, swing), weight) - stroke * 8 * follow;
+                pose.cutWeight = weight;
+            }
             pose.grip += pose.bodyOffset;
             pose.tip = pose.grip + DemoArt.Direction(pose.angle) * pose.bladeLength;
             return pose;
@@ -250,6 +414,7 @@ namespace SlashDemo
             var rest = new Vector2(0.39f, -0.06f);
             var pose = new Pose { kinetic = true, headLock = true,
                 bladeLength = energy ? Mathf.Max(0.1f, strike.reach - 0.18f) : BladeLength };
+            pose.cutWeight = Drive(t,0,start) * (1 - Drive(t,end,1));
             if (t < start)
             {
                 float load = Ease(t / start);

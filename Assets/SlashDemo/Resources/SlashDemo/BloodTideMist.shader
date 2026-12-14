@@ -58,12 +58,24 @@ Shader "SlashDemo/BloodTideMist"
             half4 Frag(Varyings input) : SV_Target
             {
                 float2 uv = input.uv * 2 - 1;
+                float edge = 1;
+                float radial = 0;
+                [branch] if (_UseBorderMask > .5)
+                {
+                    edge = SAMPLE_TEXTURE2D(_BorderMask, sampler_BorderMask, input.uv).r;
+                    // The arena quad also covers the clear center and the space outside the walls.
+                    clip(edge - .00001);
+                }
+                else
+                {
+                    radial = length(uv);
+                    clip(1 - radial);
+                }
                 float2 patch = uv * lerp(1, 4, _UseBorderMask);
                 float coarse = Noise(patch * 3.6 + float2(-.35, .18) * _Age);
                 float wisps = Noise(patch * float2(6, 10) + coarse * 1.7 + float2(.46, -.31) * _Age);
-                float edge = _UseBorderMask > .5
-                    ? SAMPLE_TEXTURE2D(_BorderMask, sampler_BorderMask, input.uv).r
-                    : 1 - smoothstep(.76 + .15 * coarse, 1, length(uv));
+                if (_UseBorderMask <= .5)
+                    edge = 1 - smoothstep(.76 + .15 * coarse, 1, radial);
                 float density = smoothstep(.17, .84, .65 * coarse + .35 * wisps);
                 float3 color = lerp(float3(.18, .012, .035), float3(.58, .08, .12), density);
                 return half4(color, edge * (.18 + density * .54) * _Fade);

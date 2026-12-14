@@ -43,10 +43,17 @@ namespace SlashDemo
         public static bool RightHandOnScreenLeft(int facingIndex) => facingIndex <= 2 || facingIndex >= 7;
 
         public static float SingleHandWeight(bool attacking, int combo, bool heavy, bool ready,
-            float progress, float windup)
+            float progress, float windup, float active = .36f, float incoming = 0, float outgoing = 0)
         {
-            // All light attacks now keep the support hand on the sword, like the finisher and heavy attack.
-            return 0;
+            if (!attacking || combo < 0 || combo > 2 || heavy || !ready) return 0;
+            float end = windup + active;
+            float releaseEnd = windup * (combo == 2 ? .74f : 1);
+            float release = Mathf.SmoothStep(incoming,1,Mathf.InverseLerp(0,releaseEnd,progress));
+            float returnStart = Mathf.Lerp(end,1,combo == 2 ? .25f : .10f);
+            // A late queue can stop a return already in progress. Carry the
+            // remaining separation into the next windup without re-gripping.
+            float recovery = 1 - Mathf.SmoothStep(0,1,Mathf.InverseLerp(returnStart,1,progress));
+            return release * Mathf.Max(outgoing,recovery);
         }
 
         public static Vector3 RelaxedOffHand(Vector3 shoulder, Vector3 up, bool left, float scale)
@@ -313,7 +320,7 @@ namespace SlashDemo
 
         public void SetFacing(Vector2 facing, float bladeLength, float elevation = 45)
         {
-            if (continuousModel != null) { continuousModel.SetFacing(facing, elevation); return; }
+            if (continuousModel != null) { continuousModel.SetFacing(facing); return; }
             if (!Ready) return;
             if (HasDirectionalArt)
             {

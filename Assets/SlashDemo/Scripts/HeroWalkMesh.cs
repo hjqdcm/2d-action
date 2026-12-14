@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using Unity.Burst;
 using UnityEngine;
 
 namespace SlashDemo
@@ -768,6 +770,7 @@ namespace SlashDemo
     // Procedural walking with a shorter stride; cadence is controlled independently.
     [DefaultExecutionOrder(70)]
     [DisallowMultipleComponent]
+    [BurstCompile]
     public sealed class HeroWalkMesh : MonoBehaviour
     {
         internal readonly struct PaintedGesture
@@ -837,6 +840,19 @@ namespace SlashDemo
         HeroGaitMath.Rig? paintedRig;
         PaintedGesture paintedGesture;
         float[] gestureWeights;
+        // The eight painted directions reuse the same topology and output buffers.
+        // Keep the fitted positions and masks per sprite so a turn only swaps inputs.
+        sealed class SaberFacing
+        {
+            public Sprite sprite;
+            public HeroGaitMath.Binding[] legs;
+            public Vector3[] body, arm, armWeights, support, supportWeights, freeWeights;
+            public Vector2[] bodyUV, armUV, supportUV, freeUV;
+            public List<Vector3> blade;
+            public List<Vector2> bladeUV;
+        }
+
+        SaberFacing[] saberFacings;
         Vector3[] saberArmBindings;
         Vector3[] saberArmVertices;
         Vector3[] saberArmRest;
@@ -1231,6 +1247,43 @@ namespace SlashDemo
                 height, gripWeight, Mathf.Sin(castAngle), Mathf.Cos(castAngle)));
         }
 
+        bool RestoreSaberFacing(PaintedSaberArm arm, int facing)
+        {
+            var cached = saberFacings?[facing];
+            if (cached == null || cached.sprite != sprite) return false;
+            rest = cached.body;
+            legBindings = cached.legs;
+            saberArmRest = cached.arm;
+            saberArmBindings = cached.armWeights;
+            supportArmRest = cached.support;
+            supportArmBindings = cached.supportWeights;
+            freeArmBindings = cached.freeWeights;
+            supportArmUv = cached.supportUV;
+            freeArmUv = cached.freeUV;
+            mesh.uv = cached.bodyUV;
+            saberArmMesh.uv = cached.armUV;
+            saberBladeMesh.SetVertices(cached.blade);
+            saberBladeMesh.SetUVs(0, cached.bladeUV);
+            supportArmMesh.vertices = supportArmRest;
+            supportArmMesh.uv = supportArmUv;
+            supportUsesOwnArt = false;
+            ApplySaberMasks(arm, facing);
+            return true;
+        }
+
+        void ApplySaberMasks(PaintedSaberArm arm, int facing)
+        {
+            properties.SetTexture("_SaberCutMask", saberMasks[facing]);
+            properties.SetFloat("_SaberPatchOffset", -arm.Side * 32 / sprite.texture.width);
+            var mask = arm.BehindBody ? farSaberArmMask : saberMasks[facing];
+            saberArmProperties.SetTexture("_SaberCutMask", mask);
+            saberBladeProperties.SetTexture("_SaberCutMask", mask);
+            supportArmProperties.SetTexture("_SaberCutMask", supportDonorMask);
+            if (arm.Support.Hidden) return;
+            properties.SetTexture("_SupportCutMask", supportBodyMasks[facing]);
+            properties.SetFloat("_SupportPatchOffset", -arm.Support.Side * 32 / sprite.texture.width);
+        }
+
         void BuildSaberArm(PaintedSaberArm arm, Vector2[] uv, List<int> triangles)
         {
             if (saberArmMesh == null)
@@ -1253,18 +1306,16 @@ namespace SlashDemo
                 saberBladeProperties = new MaterialPropertyBlock();
                 saberBladeProperties.SetFloat("_SaberCutMode", 3);
                 saberMasks = new Texture2D[8];
+                saberFacings = new SaberFacing[8];
             }
             int facing = legRig.direction;
             if (saberMasks[facing] == null) saberMasks[facing] = arm.CreateMask(facing);
-            properties.SetTexture("_SaberCutMask", saberMasks[facing]);
-            properties.SetFloat("_SaberPatchOffset", -arm.Side * 32 / sprite.texture.width);
-            var armMask = saberMasks[facing];
+            var cached = new SaberFacing { sprite = sprite, body = rest, legs = legBindings, bodyUV = uv };
             saberArmRest = new Vector3[rest.Length];
             var bladeRest = new Vector3[rest.Length];
             if (arm.BehindBody)
             {
                 if (farSaberArmMask == null) farSaberArmMask = PaintedSaberArm.CreateFarArmMask();
-                armMask = farSaberArmMask;
                 var rect = sprite.rect;
                 var atlas = sprite.texture;
                 var size = new Vector2(rect.width / atlas.width, rect.height / atlas.height);
@@ -1282,20 +1333,27 @@ namespace SlashDemo
                 System.Array.Copy(rest, saberArmRest, rest.Length);
                 for (int i = 0; i < rest.Length; i++) bladeRest[i] = arm.ExtendBlade(rest[i]) - arm.Grip;
             }
-            saberArmProperties.SetTexture("_SaberCutMask", armMask);
-            saberBladeProperties.SetTexture("_SaberCutMask", armMask);
-            saberArmVertices = new Vector3[rest.Length];
+            cached.arm = saberArmRest;
+            cached.armWeights = saberArmBindings;
+            cached.armUV = uv;
+            saberArmVertices ??= new Vector3[rest.Length];
             saberArmMesh.Clear();
             saberArmMesh.vertices = saberArmRest;
             saberArmMesh.uv = uv;
             saberArmMesh.uv2 = weights;
             saberArmMesh.SetTriangles(triangles, 0);
-            BuildSaberBlade(arm, bladeRest, uv, triangles);
-            saberBladeMesh.RecalculateBounds();
+            BuildSaberBlade(arm, bladeRest, uv, triangles, cached);
             BuildSupportArm(arm.Support, facing, triangles);
+            cached.support = supportArmRest;
+            cached.supportWeights = supportArmBindings;
+            cached.freeWeights = freeArmBindings;
+            cached.supportUV = supportArmUv;
+            cached.freeUV = freeArmUv;
+            saberFacings[facing] = cached;
+            ApplySaberMasks(arm, facing);
         }
 
-        void BuildSaberBlade(PaintedSaberArm arm, Vector3[] bladeRest, Vector2[] uv, List<int> triangles)
+        void BuildSaberBlade(PaintedSaberArm arm, Vector3[] bladeRest, Vector2[] uv, List<int> triangles, SaberFacing cached)
         {
             // Extend the painted leather grip under the second fist when both hands join the blade.
             Vector2 axis = (arm.ExtendedTip - arm.Grip).normalized;
@@ -1309,6 +1367,8 @@ namespace SlashDemo
             var bladeLocalUv = new List<Vector2>(weights);
             for (int i = 0; i < 4; i++) bladeLocalUv.Add(Vector2.left);
             var bladeTriangles = new List<int>(triangles) { first, first + 2, first + 1, first + 1, first + 2, first + 3 };
+            cached.blade = bladeVertices;
+            cached.bladeUV = bladeUv;
             saberBladeMesh.Clear();
             saberBladeMesh.SetVertices(bladeVertices);
             saberBladeMesh.SetUVs(0, bladeUv);
@@ -1333,18 +1393,14 @@ namespace SlashDemo
                 supportArmProperties.SetTexture("_SaberCutMask", supportDonorMask);
                 supportBodyMasks = new Texture2D[8];
             }
-            if (!arm.Hidden)
-            {
-                if (supportBodyMasks[facing] == null) supportBodyMasks[facing] = arm.CreateBodyMask();
-                properties.SetTexture("_SupportCutMask", supportBodyMasks[facing]);
-                properties.SetFloat("_SupportPatchOffset", -arm.Side * 32 / sprite.texture.width);
-            }
+            if (!arm.Hidden && supportBodyMasks[facing] == null)
+                supportBodyMasks[facing] = arm.CreateBodyMask();
             var size = new Vector2(sprite.rect.width / sprite.texture.width, sprite.rect.height / sprite.texture.height);
             supportArmUv = new Vector2[rest.Length];
             freeArmUv = arm.Hidden ? null : new Vector2[rest.Length];
             var cellOrigin = new Vector2(sprite.rect.x / sprite.texture.width, sprite.rect.y / sprite.texture.height);
             supportArmRest = new Vector3[rest.Length];
-            supportArmVertices = new Vector3[rest.Length];
+            supportArmVertices ??= new Vector3[rest.Length];
             supportArmBindings = new Vector3[rest.Length];
             freeArmBindings = arm.Hidden ? null : new Vector3[rest.Length];
             for (int i = 0; i < rest.Length; i++)
@@ -1365,7 +1421,6 @@ namespace SlashDemo
             supportArmMesh.uv2 = weights;
             supportArmMesh.SetTriangles(triangles, 0);
             supportUsesOwnArt = false;
-            supportArmProperties.SetTexture("_SaberCutMask", supportDonorMask);
         }
 
         void RefreshSaberArm(bool drawArm, bool freeArm)
@@ -1474,6 +1529,12 @@ namespace SlashDemo
         void BuildGrid()
         {
             sprite=source.sprite;gridVertexCount=(Columns+1)*(Rows+1);
+            if (paintedRig.HasValue && paintedGesture.SaberArm is PaintedSaberArm saber)
+            {
+                legRig = paintedRig.Value;
+                legRig.keepFeetLevel = true;
+                if (RestoreSaberFacing(saber, legRig.direction)) return;
+            }
             int parts = paintedRig.HasValue ? 1 : 3;
             int count = paintedRig.HasValue ? gridVertexCount : gridVertexCount * parts + 16;
             rest=new Vector3[count];vertices=new Vector3[count];weights=new Vector2[count];
@@ -1608,6 +1669,32 @@ namespace SlashDemo
             return HeroGaitMath.UpperBodyDeform(shoulder, uv, frame) - (Vector3)shoulder;
         }
 
+        // Each arm uses the same grid as the body. Blend its two poses before
+        // applying the shared torso rotation, including the transition into mist.
+        [BurstCompile]
+        static void PoseArm(ref Vector3 output, ref Vector3 points, ref Vector3 bindings, int count,
+            in PaintedSaberArm.Pose current, in PaintedSaberArm.Pose previous,
+            int moving, int wasMoving, in Vector3 carry, in Vector3 previousCarry,
+            float blend, in Quaternion rotation, in Vector3 torsoOffset, in Vector3 pivot)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 point = Unsafe.Add(ref points, i);
+                Vector3 offset = carry;
+                if (moving != 0)
+                {
+                    Vector3 binding = Unsafe.Add(ref bindings, i);
+                    offset = current.Offset(point, binding);
+                    if (blend < 1)
+                    {
+                        Vector3 from = wasMoving != 0 ? previous.Offset(point, binding) : previousCarry;
+                        offset = Vector3.Lerp(from, offset, blend);
+                    }
+                }
+                Unsafe.Add(ref output, i) = pivot + rotation * (point + offset - pivot) + torsoOffset;
+            }
+        }
+
         public void Refresh()
         {
             if (source == null || source.sprite == null) return;
@@ -1644,58 +1731,52 @@ namespace SlashDemo
                 var weapon = SaberWeapon(saberCarry);
                 blade.localPosition = SaberBodyPoint(weapon.Grip);
                 blade.localRotation = saberTorsoRotation * weapon.Rotation;
+                PoseArm(ref saberArmVertices[0], ref saberArmRest[0], ref saberArmBindings[0], rest.Length,
+                    saberArmPose, previousSaberArm, saberArmMoving ? 1 : 0, previousSaberArmMoving ? 1 : 0,
+                    saberCarry, previousSaberCarry, saberPoseBlend, saberTorsoRotation, saberTorsoOffset, SaberTorsoPivot);
+                if (saberArmMoving && (twoHandedGrip > 0 || freeArm || posingSaberOffhand))
+                {
+                    var points = freeArm ? rest : supportArmRest;
+                    var bindings = freeArm ? freeArmBindings : supportArmBindings;
+                    PoseArm(ref supportArmVertices[0], ref points[0], ref bindings[0], rest.Length,
+                        supportArmPose, previousSupportArm, 1, previousSupportArmMoving ? 1 : 0,
+                        Vector3.zero, Vector3.zero, saberPoseBlend, saberTorsoRotation, saberTorsoOffset, SaberTorsoPivot);
+                }
             }
             float sine = Mathf.Sin(castAngle), cosine = Mathf.Cos(castAngle);
             float gripTorsoWeight = CastTorsoWeight(paintedGesture.Grip.y - sprite.bounds.min.y);
             float hipBlendStart = Mathf.Lerp(.21f, .14f, saberKneeBend);
+            Vector2 leftOffset = leftStep, rightOffset = rightStep;
+            float torsoWeight = 0;
             for(int i=0;i<vertices.Length;i++)
             {
                 var p=rest[i];
                 if (paintedRig.HasValue)
                 {
                     var binding = legBindings[i];
-                    Vector2 leftOffset = leftStep, rightOffset = rightStep;
-                    if (legRig.preserveBootShape)
+                    // Grid heights are constant across a row.
+                    if (i % (Columns + 1) == 0)
                     {
-                        leftOffset = HeroGaitMath.PaintedShinOffset(p.y, leftStep, leftKnee);
-                        rightOffset = HeroGaitMath.PaintedShinOffset(p.y, rightStep, rightKnee);
-                        if (saberKneeBend > 0)
+                        if (legRig.preserveBootShape)
                         {
-                            float knee = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.09f, .24f, p.y))
-                                * (1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.27f, .34f, p.y))) * saberKneeBend;
-                            leftOffset += new Vector2(-.029f, -.021f) * knee;
-                            rightOffset += new Vector2(.029f, -.021f) * knee;
+                            leftOffset = HeroGaitMath.PaintedShinOffset(p.y, leftStep, leftKnee);
+                            rightOffset = HeroGaitMath.PaintedShinOffset(p.y, rightStep, rightKnee);
+                            if (saberKneeBend > 0)
+                            {
+                                float knee = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.09f, .24f, p.y))
+                                    * (1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.27f, .34f, p.y))) * saberKneeBend;
+                                leftOffset += new Vector2(-.029f, -.021f) * knee;
+                                rightOffset += new Vector2(.029f, -.021f) * knee;
+                            }
                         }
+                        if (drawSaberArm)
+                            torsoWeight = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(hipBlendStart, .37f, weights[i].y));
                     }
                     vertices[i] = HeroGaitMath.DeformPainted(p, weights[i], binding, frame, leftOffset, rightOffset);
                     if (drawSaberArm)
                     {
-                        float torsoWeight = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(hipBlendStart, .37f, weights[i].y));
-                        vertices[i] = Vector3.Lerp(vertices[i], SaberBodyPoint(vertices[i]), torsoWeight);
-                        if (saberArmMoving)
-                        {
-                            Vector3 armPoint = saberArmRest[i];
-                            Vector3 offset = saberArmPose.Offset(armPoint, saberArmBindings[i]);
-                            if (saberPoseBlend < 1)
-                            {
-                                Vector3 from = previousSaberArmMoving
-                                    ? previousSaberArm.Offset(armPoint, saberArmBindings[i]) : previousSaberCarry;
-                                offset = Vector3.Lerp(from, offset, saberPoseBlend);
-                            }
-                            saberArmVertices[i] = SaberBodyPoint(armPoint + offset);
-                            if (twoHandedGrip > 0 || freeArm || posingSaberOffhand)
-                            {
-                                Vector3 supportPoint = freeArm ? rest[i] : supportArmRest[i];
-                                Vector3 supportBinding = freeArm ? freeArmBindings[i] : supportArmBindings[i];
-                                Vector2 supportOffset = supportArmPose.Offset(supportPoint, supportBinding);
-                                if (saberPoseBlend < 1)
-                                    supportOffset = Vector2.Lerp(previousSupportArmMoving
-                                        ? previousSupportArm.Offset(supportPoint, supportBinding) : Vector2.zero,
-                                        supportOffset, saberPoseBlend);
-                                supportArmVertices[i] = SaberBodyPoint(supportPoint + (Vector3)supportOffset);
-                            }
-                        }
-                        else saberArmVertices[i] = SaberBodyPoint(saberArmRest[i] + saberCarry);
+                        if (torsoWeight > 0)
+                            vertices[i] = Vector3.Lerp(vertices[i], SaberBodyPoint(vertices[i]), torsoWeight);
                     }
                     else if (posing)
                         vertices[i] += (Vector3)CastOffset(p, gestureWeights[i], weights[i].y,

@@ -9,7 +9,7 @@ namespace SlashDemo
         [Range(1, 1.6f)] public float characterScale = 1.25f;
         [Range(0.85f, 1.25f)] public float zoom = 1;
         [SerializeField] Transform groundMarks;
-        public Quaternion Rotation => Quaternion.Euler(elevation - 90, 0, 0);
+        public Quaternion Rotation => ObliqueProjection.CameraRotation(elevation);
         public Vector3 Up => ObliqueProjection.Up(elevation);
         public float BodyLift => 0.44f * characterScale;
         public float WeaponHeight => 0.84f * characterScale;

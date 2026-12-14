@@ -16,6 +16,39 @@ static class KineticChecks
     static void Main()
     {
         var first = SwordMotion.Defaults()[0];
+        var combo = SwordMotion.Defaults();
+        foreach (var cut in new[] { first, combo[1] })
+        {
+            Check(cut.damage == 24 && Near(cut.arc,117.5f) && Near(cut.reach,2)
+                && Near(cut.duration,.29f) && Near(cut.windupRatio,.23f) && Near(cut.activeRatio,.39f)
+                && Near(cut.knockback,5.5f) && Near(cut.bladeWidth,.1f), "diagonal attacks share mean settings");
+            foreach (float sign in new[] { -1f, 1f })
+            {
+                bool Hit(float degrees, float distance) => SwordMotion.SweptHit(cut,0,1,Vector2.zero,Vector2.zero,
+                    Vector2.right,DemoArt.Direction(sign*degrees)*distance,0,out _);
+                Check(Hit(58,1.98f) && !Hit(61,1.98f) && !Hit(0,2.06f), "both diagonal arcs cover the same sector");
+            }
+        }
+        for (int i = 0; i <= 100; i++)
+        {
+            float t = Mathf.Lerp(SwordMotion.SwingStart(first),first.windupRatio + first.activeRatio,i/100f);
+            var a = SwordMotion.EvaluateAttack(first,t);
+            var b = SwordMotion.EvaluateAttack(combo[1],t);
+            Check(Near(a.tip.x,b.tip.x) && Near(a.tip.y,-b.tip.y) && Near(a.tip.magnitude,2)
+                && a.grip == b.grip && Near(a.angle,-b.angle), "sword light follows mirrored samples at the same radius");
+        }
+        for (int i = 1; i < combo.Length; i++)
+            foreach (float weight in new[] { 0f, .25f, .75f, 1f })
+            {
+                var finish = SwordMotion.EvaluateCombo(combo[i-1],1,0,weight);
+                var start = SwordMotion.EvaluateCombo(combo[i],0,weight,0);
+                Check(Vector2.Distance(finish.grip,start.grip)<.00001f && Vector2.Distance(finish.tip,start.tip)<.00001f
+                    && Near(finish.handLift,start.handLift) && Near(finish.bladePitch,start.bladePitch)
+                    && Near(finish.cutWeight,start.cutWeight) && Near(start.cutWeight,weight)
+                    && Near(finish.cutTilt,start.cutTilt)
+                    && Near(finish.sink,start.sink) && Near(finish.torsoTurn,start.torsoTurn)
+                    && Near(finish.shoulderTurn,start.shoulderTurn), "queued cuts meet without snapping to idle");
+            }
         var hipFrame = SwordMotion.Evaluate(first, 0.26f);
         Check(hipFrame.hipPhase > 0 && hipFrame.torsoPhase == 0 && hipFrame.shoulderPhase == 0
             && hipFrame.swordPhase == 0, "hip drive begins before torso in the first active phase");
@@ -34,9 +67,9 @@ static class KineticChecks
             float endTime = strike.windupRatio + strike.activeRatio;
             var load = SwordMotion.Evaluate(strike, strike.windupRatio);
             var end = SwordMotion.Evaluate(strike, endTime);
-            float expectedStart = strike.action == SwordAction.Cleave ? 45 : strike.action == SwordAction.ReverseCleave ? -72.5f : 85;
+            float expectedStart = strike.action == SwordAction.WideCleave ? 80 : stroke * 58.75f;
             Check(Near(load.angle, expectedStart) && Near(end.angle, -expectedStart),
-                "horizontal cuts use the synchronized 90, 145 and 170 degree arcs");
+                "the three attack arcs span 117.5, 117.5 and 160 degrees");
             Check(Near(load.bodyOffset.x, -0.06f) && Near(load.sink, -0.04f), "windup shifts hips back and sinks");
             Check(Near(load.torsoShear, -0.10f * stroke), "windup twists back around waist");
             Check(Near(end.bodyOffset.x, 0.08f) && Near(end.sink, -0.12f), "release drives hips forward and presses down");
@@ -109,7 +142,10 @@ static class KineticChecks
         var oldThird = SwordMotion.Defaults()[2];
         oldThird.arc = 190; oldThird.motionVersion = 4;
         SwordMotion.UpgradeLegacy(oldThird, 2);
-        Check(oldThird.arc == 170 && oldThird.motionVersion == 5, "discarded combo saves restore the saved default 170 degree sweep");
+        Check(oldThird.arc == 160 && oldThird.motionVersion == SwordMotion.MotionVersion, "discarded combo saves restore the default horizontal sweep");
+        oldThird.arc = 170; oldThird.motionVersion = 5;
+        SwordMotion.UpgradeLegacy(oldThird, 2);
+        Check(oldThird.arc == 160, "previous third strike defaults migrate to 160 degrees");
         oldThird.arc = 150;
         SwordMotion.UpgradeLegacy(oldThird, 2);
         Check(oldThird.arc == 150, "newly tuned arcs survive repeated migration");
@@ -117,8 +153,39 @@ static class KineticChecks
         SwordMotion.UpgradeLegacy(custom, 2);
         Check(custom.arc == 145, "old custom arcs remain intact");
         var settings = new SlashTuningSettings();
+        settings.strikes[0] = new SlashPlayer.Strike(22,2,90,.28f,5,SwordAction.Cleave,.24f,.38f,0,.10f) { motionVersion = 6 };
+        settings.strikes[1] = new SlashPlayer.Strike(26,2,145,.30f,6,SwordAction.ReverseCleave,.22f,.40f,0,.10f) { motionVersion = 6 };
         settings.Validate(new SlashTuningSettings());
-        Check(settings.strikes[2].arc == 170, "tuning validation retains the synchronized finisher default");
+        Check(settings.strikes[0].damage == 24 && settings.strikes[1].damage == 24
+            && Near(settings.strikes[0].arc,117.5f) && Near(settings.strikes[1].arc,117.5f), "old profiles average both cuts");
+        settings.strikes[0].damage = 51;
+        settings.strikes[0].arc = 133.5f;
+        settings.Validate(new SlashTuningSettings());
+        Check(settings.strikes[1].damage == 51 && Near(settings.strikes[1].arc,133.5f)
+            && settings.strikes[1].action == SwordAction.ReverseCleave,"shared tuning propagates without averaging again");
+        Check(settings.strikes[2].arc == 160, "tuning validation retains the synchronized finisher default");
+        foreach (float arc in new[] { 30f, 110f, 160f, 170f })
+        {
+            var sweep = combo[2].Clone();
+            sweep.arc = arc;
+            Vector2 aim = DemoArt.Direction(38);
+            for (int i = 0; i <= 40; i++)
+            {
+                float t = sweep.windupRatio + sweep.activeRatio * (i / 40f);
+                var motion = SwordMotion.EvaluateCombo(sweep,t,1,0);
+                var hit = SwordMotion.EvaluateAttack(sweep,t);
+                Check(Near(motion.cutTilt,0) && Near(motion.cutWeight,1), "finish stays on a flat plane");
+                Check(Near(motion.angle,hit.angle) && Near(hit.tip.magnitude,sweep.reach), "effect tracks hit radius and angle");
+                if (i % 20 == 0) Check(Mathf.Abs(hit.angle - arc * (.5f - i / 40f)) < .001f, "symmetric forward sweep");
+            }
+            foreach (float side in new[] { -1f, 1f })
+            {
+                Vector2 Point(float angle) => DemoArt.Direction(38 + side * angle) * (sweep.reach - .01f);
+                bool Hits(float angle) => SwordMotion.SweptHit(sweep, 0, 1, Vector2.zero, Vector2.zero, aim, Point(angle), 0, out _);
+                Check(Hits(0) && Hits(arc/2) && Hits(arc/4), "one long frame covers the full sector");
+                Check(!Hits(arc/2 + 5) && !Hits(180), "outside and rear points stay clear");
+            }
+        }
         Console.WriteLine("KINETIC_PASS: " + count + " assertions");
     }
 }

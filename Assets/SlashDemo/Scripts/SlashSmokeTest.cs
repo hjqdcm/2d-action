@@ -87,6 +87,8 @@ namespace SlashDemo
             Check(!SlashPlayer.InsideArc(Vector2.zero, Vector2.right, new Vector2(-1, 0), 2, 130, 0.34f), "arc excludes rear");
             Check(!SlashPlayer.InsideArc(Vector2.zero, Vector2.right, new Vector2(3, 0), 2, 130, 0.34f), "arc excludes out of reach");
             var player = arena.Player;
+            // Isolate base damage from Flowing Cloud's on-hit stacking bonus.
+            player.EquipTechnique(TechniqueCatalog.IronSword);
             player.CriticalChanceBonus = -SlashPlayer.BaseCriticalChance;
             Check(player.SwordSheathed && player.transform.Find("Waist scabbard") != null, "idle starts with a waist scabbard and sheathed sword");
             player.GetComponent<Rigidbody2D>().position = Vector2.zero;
@@ -112,15 +114,15 @@ namespace SlashDemo
             Check(DemoInput.Move.sqrMagnitude > 0.9f && Vector2.Distance(playerBody.position, attackOrigin) > 0.03f
                 && Mathf.Abs(playerBody.linearVelocity.magnitude - attackVelocity.magnitude) < 0.01f,
                 "held WASD and arrow input moves the player at 50 percent speed during a slash");
-            Check(dummy.Health == 128, "first slash deals 22 damage");
+            Check(dummy.Health == 126, "first slash deals 24 damage");
             Check(!player.ScabbardVisible && !player.transform.Find("Waist scabbard").gameObject.activeSelf,
                 "scabbard is hidden when the blade is fully extracted");
             Check(rear.Health == 150, "rear target takes no damage");
             var arms = player.transform.Find("Weapon Arms");
             Check(arms.Find("Support sword fingers") == null,
                 "light attacks no longer create a sword finger gesture");
-            Check(Vector3.Distance(arms.Find("Support hand").position, arms.Find("Grip hand").position) < 0.15f,
-                "first cut retains its two handed sword grip");
+            Check(Vector3.Distance(arms.Find("Support hand").position, arms.Find("Grip hand").position) > 0.15f,
+                "first cut releases the support hand");
             var trailShader = Resources.Load<Shader>("SlashDemo/BladeTrailAdditive");
             Check(trailShader != null && !ShaderUtil.ShaderHasError(trailShader), "trail mesh shader imports without errors");
             var trailMesh = player.transform.Find("Blade Trail Mesh").GetComponent<MeshFilter>().sharedMesh;
@@ -148,7 +150,7 @@ namespace SlashDemo
                 && Vector3.Distance(trailPositions[trailPositions.Length - 5], trailPositions[trailPositions.Length - 1]) < 0.00001f,
                 "crescent trail tapers both ends to a sharp point");
             yield return new WaitForSeconds(0.10f);
-            Check(dummy.Health == 128, "one target is hit once per slash");
+            Check(dummy.Health == 126, "one target is hit once per slash");
             yield return new WaitForSeconds(0.08f);
             Check(!player.IsAttacking && Mathf.Abs(playerBody.linearVelocity.magnitude - player.moveSpeed) < 0.01f,
                 "held movement returns to full speed after recovery ends");
@@ -159,16 +161,16 @@ namespace SlashDemo
             Check(player.RequestAttack(Vector2.right) && player.ComboIndex == 1, "second combo slash starts");
             yield return new WaitForSeconds(player.strikes[1].duration * 0.5f);
             Check(Vector3.Distance(arms.Find("Support hand").position,
-                arms.Find("Grip hand").position) < 0.15f, "reverse cut retains its two handed sword grip");
+                arms.Find("Grip hand").position) > 0.15f, "reverse cut releases the support hand");
             yield return new WaitForSeconds(player.strikes[1].duration * 0.5f + 0.04f);
-            Check(dummy.Health == 102, "second slash deals 26 damage");
+            Check(dummy.Health == 102, "second slash deals 24 damage");
             var flank = arena.Enemies[2];
             flank.GetComponent<Rigidbody2D>().position = DemoArt.Direction(65) * 1.8f;
             yield return new WaitForFixedUpdate();
             Check(player.RequestAttack(Vector2.right) && player.ComboIndex == 2, "third combo slash starts");
             yield return new WaitForSeconds(player.strikes[2].duration * 0.5f);
             Check(Vector3.Distance(arms.Find("Support hand").position,
-                arms.Find("Grip hand").position) < 0.15f, "third cut retains its two handed sword grip");
+                arms.Find("Grip hand").position) > 0.20f, "third cut releases the support hand");
             yield return new WaitForSeconds(player.strikes[2].duration * 0.5f + 0.04f);
             Check(dummy.Health == 62, "finisher deals 40 damage");
             Check(flank.Health == 110, "wide finisher also hits a second target near the edge of the forward sweep");

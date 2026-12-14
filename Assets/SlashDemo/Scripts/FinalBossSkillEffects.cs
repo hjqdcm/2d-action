@@ -34,12 +34,19 @@ namespace SlashDemo
 
         sealed class Trace
         {
+            public readonly Vector3[] Points = new Vector3[Samples];
             public LineRenderer Core, Halo;
             public Form Form;
             public Vector2 Origin, Direction;
             public Vector3 LaunchOffset;
             public float Size, Detail, Height, Width, Age, Duration;
             public bool Active;
+
+            public void UploadPoints()
+            {
+                Core.SetPositions(Points);
+                Halo.SetPositions(Points);
+            }
 
             public void Hide()
             {
@@ -145,12 +152,9 @@ namespace SlashDemo
 
         Trace CreateTrace()
         {
-            var points = new Vector3[Samples];
-            var trace = new Trace
-            {
-                Core = DemoArt.Line("Skill core", root, points, coreColor, .05f, -72),
-                Halo = DemoArt.Line("Skill glow", root, points, glowColor, .12f, -73)
-            };
+            var trace = new Trace();
+            trace.Core = DemoArt.Line("Skill core", root, trace.Points, coreColor, .05f, -72);
+            trace.Halo = DemoArt.Line("Skill glow", root, trace.Points, glowColor, .12f, -73);
             trace.Core.useWorldSpace = trace.Halo.useWorldSpace = true;
             trace.Core.sharedMaterial = trace.Halo.sharedMaterial = material;
             trace.Hide();
@@ -177,8 +181,9 @@ namespace SlashDemo
                     // Light gathers along the blade from the guard to the tip.
                     point = Vector3.Lerp(grip, tip, Mathf.Lerp(.24f, .46f, energy) + u * Mathf.Lerp(.42f, .54f, energy));
                 }
-                SetPoint(charge, i, point);
+                charge.Points[i] = point;
             }
+            charge.UploadPoints();
             Style(charge, bell ? Mathf.Lerp(.026f, .054f, energy) : .020f,
                 bell ? Mathf.Lerp(.21f, .79f, energy) : Mathf.Lerp(.16f, .37f, energy));
         }
@@ -295,7 +300,8 @@ namespace SlashDemo
                 return;
             }
             saberTrail.Core.positionCount = saberTrail.Halo.positionCount = count;
-            for (int i = 0; i < count; i++) SetPoint(saberTrail, i, saberTrailPoints[i].point);
+            for (int i = 0; i < count; i++) saberTrail.Points[i] = saberTrailPoints[i].point;
+            saberTrail.UploadPoints();
             float age = saberTrailTime - saberTrailPoints[count - 1].time;
             Style(saberTrail, .026f, .58f * (1 - Mathf.Clamp01(age / SaberTrailLife)));
         }
@@ -500,9 +506,10 @@ namespace SlashDemo
             float heading = Mathf.Atan2(trace.Direction.y, trace.Direction.x) * Mathf.Rad2Deg;
             Vector2 side = Vector2.Perpendicular(trace.Direction);
             int count = trace.Core.positionCount;
+            float segments = trace.Core.loop ? count : count - 1;
             for (int i = 0; i < count; i++)
             {
-                float u = i / (float)(trace.Core.loop ? count : count - 1);
+                float u = i / segments;
                 float height = trace.Height;
                 Vector2 offset;
                 switch (trace.Form)
@@ -537,8 +544,9 @@ namespace SlashDemo
                         offset = DemoArt.Direction(u * 360) * Mathf.Lerp(trace.Detail, trace.Size, travel);
                         break;
                 }
-                SetPoint(trace, i, view.LiftPoint(trace.Origin + offset, height));
+                trace.Points[i] = view.LiftPoint(trace.Origin + offset, height);
             }
+            trace.UploadPoints();
             float opacity = Mathf.Pow(1 - t, 1.25f);
             if (trace.Form == Form.BloodTide) opacity *= Mathf.Lerp(.57f, .90f, Mathf.Clamp01(t * 7));
             Style(trace, trace.Width * Mathf.Lerp(1, .46f, t), opacity);
@@ -558,16 +566,11 @@ namespace SlashDemo
                 float vertical = i * 2f / (Samples - 1) - 1;
                 float curve = vertical * (.09f - vertical * .52f);
                 Vector3 point = center + view.Up * (vertical * span) + Vector3.right * (curve * facing * span);
-                SetPoint(trace, i, point);
+                trace.Points[i] = point;
             }
+            trace.UploadPoints();
             float opacity = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.39f, 1, t));
             Style(trace, trace.Width * Mathf.Lerp(.68f, 1, spread), opacity);
-        }
-
-        static void SetPoint(Trace trace, int index, Vector3 point)
-        {
-            trace.Core.SetPosition(index, point);
-            trace.Halo.SetPosition(index, point);
         }
 
         void Style(Trace trace, float width, float opacity)

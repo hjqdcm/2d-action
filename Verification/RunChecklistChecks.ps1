@@ -17,6 +17,7 @@ $responsePath = Join-Path $outPath 'checklist.rsp'
 Set-Content -LiteralPath $responsePath -Value $arguments -Encoding utf8
 & dotnet exec $compilerPath ('@' + $responsePath)
 if ($LASTEXITCODE -ne 0) { throw 'Check compilation failed.' }
-$env:MONO_PATH = $unityManaged + ';' + (Join-Path $unityData 'Managed') + ';' + (Join-Path $projectPath 'Temp\bin\Debug')
+$bclExtensions = Join-Path $unityData 'BCLExtensions\runtime\netstandard2.1'
+$env:MONO_PATH = $bclExtensions + ';' + $unityManaged + ';' + (Join-Path $unityData 'Managed') + ';' + (Join-Path $projectPath 'Temp\bin\Debug')
 & (Join-Path $unityData 'MonoBleedingEdge\bin\mono.exe') (Join-Path $outPath ($Suite + '.exe'))
 if ($LASTEXITCODE -ne 0) { throw ($Suite + ' failed.') }

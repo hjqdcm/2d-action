@@ -15648,33 +15648,33 @@ MonoBehaviour:
   invincible: 0
   comboResetTime: 0.65
   trailLifetime: 0.12
-  useContinuous3D: 0
+  useContinuous3D: 1
   strikes:
-  - damage: 22
+  - damage: 24
     reach: 2
-    arc: 90
-    duration: 0.28
-    knockback: 5
+    arc: 117.5
+    duration: 0.29
+    knockback: 5.5
     action: 0
-    windupRatio: 0.24
-    activeRatio: 0.38
+    windupRatio: 0.23
+    activeRatio: 0.39
     stepDistance: 0
     bladeWidth: 0.1
-    motionVersion: 5
-  - damage: 26
+    motionVersion: 7
+  - damage: 24
     reach: 2
-    arc: 145
-    duration: 0.3
-    knockback: 6
+    arc: 117.5
+    duration: 0.29
+    knockback: 5.5
     action: 1
-    windupRatio: 0.22
-    activeRatio: 0.4
+    windupRatio: 0.23
+    activeRatio: 0.39
     stepDistance: 0
     bladeWidth: 0.1
-    motionVersion: 5
+    motionVersion: 7
   - damage: 40
     reach: 2
-    arc: 170
+    arc: 160
     duration: 0.43
     knockback: 10
     action: 2
@@ -15682,7 +15682,7 @@ MonoBehaviour:
     activeRatio: 0.36
     stepDistance: 0
     bladeWidth: 0.16
-    motionVersion: 5
+    motionVersion: 7
 --- !u!1 &770788009
 GameObject:
   m_ObjectHideFlags: 0

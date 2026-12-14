@@ -71,7 +71,7 @@ static class EquipChecks
                 {
                     rangeStrike.reach = reach;
                     var physical = SwordMotion.Evaluate(rangeStrike, time);
-                    Check(Mathf.Abs(physical.bladeLength - 1.3f) < 0.00001f
+                    Check(Mathf.Abs(physical.bladeLength - SwordMotion.CarryLength) < 0.00001f
                         && Vector2.Distance(physical.tip, reference.tip) < 0.00001f
                         && Vector2.Distance(physical.grip, reference.grip) < 0.00001f,
                         "range tuning never stretches the physical sword or its arm motion");

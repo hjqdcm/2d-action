@@ -5,9 +5,12 @@ namespace SlashDemo
     // Physics remains in XY. These functions map ground positions and visual height into the view.
     public static class ObliqueProjection
     {
+        public static Vector3 GroundNormal => Vector3.back;
         public static float DepthScale(float elevation) => Mathf.Sin(elevation * Mathf.Deg2Rad);
+        // Screen up for artwork authored in the camera plane.
         public static Vector3 Up(float elevation) => new Vector3(0, DepthScale(elevation), -Mathf.Cos(elevation * Mathf.Deg2Rad));
         public static Vector3 Forward(float elevation) => new Vector3(0, Mathf.Cos(elevation * Mathf.Deg2Rad), DepthScale(elevation));
+        public static Quaternion CameraRotation(float elevation) => Quaternion.LookRotation(Forward(elevation), GroundNormal);
         public static Vector2 ProjectGround(Vector2 ground, float elevation) => new Vector2(ground.x, ground.y * DepthScale(elevation));
         public static Vector2 UnprojectGround(Vector2 screenPlane, float elevation) => new Vector2(screenPlane.x, screenPlane.y / Mathf.Max(0.1f, DepthScale(elevation)));
         public static Vector2 Movement(Vector2 input, float elevation)

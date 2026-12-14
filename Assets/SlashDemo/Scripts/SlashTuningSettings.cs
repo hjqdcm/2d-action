@@ -128,7 +128,7 @@ namespace SlashDemo
                 rushTrailLifetime = Safe(rushTrailLifetime, 0.2f, 2, fallback.rushTrailLifetime);
                 var finisherDefault = (thirdStrike ?? SwordMotion.Defaults()[2]).Clone();
                 finisherDefault.damage *= 2;
-                ValidateStrike(EnsureFinisher(thirdStrike), finisherDefault, 2, 400);
+                ValidateStrike(EnsureFinisher(thirdStrike), finisherDefault, 2, 400, technique: true);
             }
         }
 
@@ -215,9 +215,9 @@ namespace SlashDemo
             return float.IsNaN(value) || float.IsInfinity(value) ? fallback : Mathf.Clamp(value, min, max);
         }
 
-        static void ValidateStrike(SlashPlayer.Strike s, SlashPlayer.Strike f, int slot, int maxDamage = 200)
+        static void ValidateStrike(SlashPlayer.Strike s, SlashPlayer.Strike f, int slot, int maxDamage = 200, bool technique = false)
         {
-            SwordMotion.UpgradeLegacy(s, slot);
+            SwordMotion.UpgradeLegacy(s, slot, technique);
             s.action = (SwordAction)slot;
             s.damage = Mathf.Clamp(s.damage, 1, maxDamage);
             s.reach = Safe(s.reach, 0.5f, 4.5f, f.reach);
@@ -252,9 +252,11 @@ namespace SlashDemo
             maxHealth = Mathf.Clamp(maxHealth, 20, 500);
             if (strikes == null || strikes.Length != 3) strikes = CopyStrikes(fallback.strikes);
             for (int i = 0; i < strikes.Length; i++)
+                if (strikes[i] == null) strikes[i] = fallback.strikes[i].Clone();
+            SwordMotion.UpgradeCombo(strikes);
+            for (int i = 0; i < strikes.Length; i++)
             {
                 var f = fallback.strikes[i];
-                if (strikes[i] == null) strikes[i] = f.Clone();
                 ValidateStrike(strikes[i], f, i);
             }
             flowingCloud.Validate(fallback.flowingCloud ?? new FlowingCloudSettings(), strikes[2]);

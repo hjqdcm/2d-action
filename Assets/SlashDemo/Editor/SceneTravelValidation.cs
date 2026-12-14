@@ -1597,11 +1597,12 @@ namespace SlashDemo.Editor
                 var definition = map.Definition;
                 var effects = map.transform.Find("Final boss skill effects");
                 var temporaryMist = effects.Find("Blood tide mist").GetComponent<SpriteRenderer>();
+                var mist = map.transform.Find("Arena blood mist").GetComponent<SpriteRenderer>();
                 player.Teleport((Vector2)boss.transform.position + Vector2.up * .55f);
                 player.invincible = false;
                 enemy.attackRange = 0;
                 enemy.TakeHit(enemy.Health - Mathf.CeilToInt(enemy.maxHealth * .25f), Vector2.zero, 0);
-                Check(arenaMist.GetValue(boss) == null && boss.CastingSkill == null,
+                Check(!mist.enabled && boss.CastingSkill == null,
                     "The arena fog transition started at exactly one-quarter health.");
                 enemy.attackRange = range;
                 nextSkill.SetValue(boss, 1);
@@ -1624,7 +1625,7 @@ namespace SlashDemo.Editor
                 int transitionHealth = enemy.Health;
                 float transitionWindup = (float)windup.GetValue(boss);
                 var transitionBuff = typeof(EvilCultivatorBoss).GetProperty("TransitionBuff", flags);
-                Check(boss.CastingSkill == "血雾升腾" && arenaMist.GetValue(boss) == null && !warning.gameObject.activeSelf,
+                Check(boss.CastingSkill == "血雾升腾" && !mist.enabled && !warning.gameObject.activeSelf,
                     "Blood Saber did not start the non-attacking ground stab immediately below one-quarter health.");
                 Check(transitionBuff.GetValue(boss) is CombatBuffView shield && shield.RemainingFraction == 1
                     && Resources.Load<Texture2D>(shield.iconResource) != null,
@@ -1635,12 +1636,11 @@ namespace SlashDemo.Editor
                 gait.Refresh();
                 Check(!bladeRenderer.enabled, "Blood Saber exposed the blade through its back during the transition stab.");
                 enemy.TakeHit(20, Vector2.zero, 0);
-                Check(enemy.Health == transitionHealth && arenaMist.GetValue(boss) == null,
+                Check(enemy.Health == transitionHealth && !mist.enabled,
                     "Blood Saber took damage or raised the arena fog before blade contact.");
                 boss.SendMessage("Tick", transitionWindup);
                 gait.Refresh();
                 Check(!bladeRenderer.enabled, "Blood Saber's planted blade showed between its boots during recovery.");
-                var mist = map.transform.Find("Arena blood mist").GetComponent<SpriteRenderer>();
                 Check(mist.enabled && player.Health == health && !temporaryMist.enabled
                     && !warning.gameObject.activeSelf && CountBossEffectLines(effects) == 0,
                     "The blade contact did not raise only the permanent arena fog.");
