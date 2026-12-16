@@ -81,8 +81,7 @@ namespace SlashDemo
                     if(!hit && Progress>=.35f)
                     {
                         hit=true; animationMesh.Refresh();
-                        var skin=transform.Find("Visual/Jade snake skin");
-                        venom.Launch(this,skin.TransformPoint(animationMesh.PartPoint(1,.725f,.725f)));
+                        venom.Launch(this,animationMesh.MouthPosition);
                         VenomCasts++; nextVenom=clock+VenomCooldown;
                     }
                     if(Progress>=1) { Current=State.Recovery; age=Progress=0; }

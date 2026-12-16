@@ -97,6 +97,21 @@ namespace SlashDemo.Editor
             if (!condition) throw new Exception(message);
         }
 
+        static object BossTreasure(string property)
+            => typeof(SceneTravel).Assembly.GetType("SlashDemo.TreasureCatalog")
+                .GetProperty(property, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null);
+
+        static void SeedBossTreasure(SlashArena arena, string property)
+            => typeof(SceneTravel).GetMethod("CollectAlchemy", InstanceInternal)
+                .Invoke(arena.Travel, new[] { BossTreasure(property), (object)true });
+
+        static int BossTreasureCount(SlashArena arena, string property)
+        {
+            var inventory = (System.Collections.IDictionary)typeof(GameResources)
+                .GetProperty("Treasures", InstanceInternal).GetValue(arena.Resources);
+            return inventory[BossTreasure(property)] is int count ? count : 0;
+        }
+
         static void CheckTravelPickerOrder(SceneTravel travel)
         {
             var expected = new[]
@@ -425,6 +440,7 @@ namespace SlashDemo.Editor
                             Check(fox.GetComponent<WildernessNavigation>().Walkable(fox.transform.position),
                                 "The cave fox spawned against a wall.");
                             Check(fox.Health == 500 && fox.maxHealth == 500, "The fox must start with 500 health.");
+                            SeedBossTreasure(arena, "ThreeTailPendant");
                             caveStartingStones = arena.Resources.SpiritStones;
                             fox.TakeHit(100000, Vector2.right, 0);
                             Check(fox.Health == 600 && arena.InCombat && travel.Portal == null
@@ -498,8 +514,9 @@ namespace SlashDemo.Editor
                         Check(!arena.InCombat && travel.Portal != null && travel.IsLootChoiceOpen,
                             "Defeating the final tail did not open the cave exit and reward.");
                         Check(arena.Resources.SpiritStones == caveStartingStones + 100 && travel.TryClaimLoot(0)
-                            && arena.Resources.SpiritStones == caveStartingStones + 100,
-                            "The final tail must award exactly 100 stones separately from claiming the treasure.");
+                            && arena.Resources.SpiritStones == caveStartingStones + 100
+                            && BossTreasureCount(arena, "ThreeTailPendant") == 2 && !travel.TryClaimLoot(0),
+                            "The final tail must award 100 stones and one pendant even when the player already owns a copy.");
                         original.Teleport(travel.Portal.transform.position);
                         Advance(882);
                         break;
@@ -916,7 +933,7 @@ namespace SlashDemo.Editor
                             && fortunes.TribulationFortuneSpent == 0,
                             "Blood Saber victory did not lock the route list and reset the tribulation spending counter.");
                         Check(travel.IsLootChoiceOpen && travel.TryClaimLoot(0),
-                            "Blood Saber did not grant a claimable first-clear treasure.");
+                            "Blood Saber did not grant a claimable treasure.");
                         travel.ReturnHome();
                         Check(!travel.CanSelectDestination(TravelDestination.Tribulation),
                             "Returning home bypassed the renewed tribulation spending requirement.");
@@ -986,6 +1003,7 @@ namespace SlashDemo.Editor
                             "The wilderness reward did not auto-fill slot one and take effect after using the hotkey.");
                         QueueKeys(new KeyboardState());
                         var boss = CheckFinalBoss(arena);
+                        SeedBossTreasure(arena, "BloodSaberPendant");
                         int stonesBeforeBoss = arena.Resources.SpiritStones;
                         boss.TakeHit(100000, Vector2.zero, 0);
                         Check(boss.Health == 1 && boss.GetComponent<EvilCultivatorBoss>().CastingSkill == "血雾升腾"
@@ -1002,8 +1020,10 @@ namespace SlashDemo.Editor
                         travel.EnemyDefeated(boss);
                         Check(travel.Portal == exit, "Final boss defeat created more than one exit portal.");
                         Check(travel.IsLootChoiceOpen && !travel.TryOpenPortal()
-                            && travel.TryClaimLoot(0) && !travel.TryClaimLoot(0) && arena.Resources.SpiritStones == stonesBeforeBoss + 100,
-                            "Blood Saber first-clear loot did not block travel until claimed exactly once.");
+                            && travel.TryClaimLoot(0) && !travel.TryClaimLoot(0)
+                            && BossTreasureCount(arena, "BloodSaberPendant") == 2
+                            && arena.Resources.SpiritStones == stonesBeforeBoss + 100,
+                            "Blood Saber must award one pendant even when the player already owns a copy.");
                         arena.Player.Teleport(exit.transform.position);
                         Advance(43);
                         break;
@@ -1098,7 +1118,7 @@ namespace SlashDemo.Editor
             player.Teleport(travel.Portal.transform.position);
         }
 
-        static SlashEnemy CheckFinalBoss(SlashArena arena, bool exerciseSkills = false)
+        internal static SlashEnemy CheckFinalBoss(SlashArena arena, bool exerciseSkills = false)
         {
             var travel = arena.Travel;
             Check(travel.Current == TravelDestination.FinalBattle && travel.Portal == null && arena.Enemies.Count == 1,
@@ -1115,16 +1135,22 @@ namespace SlashDemo.Editor
                 "The permanent Blood Saber lifesteal status must have a HUD icon.");
             int expectedHealth = Mathf.RoundToInt(2000 * arena.Tuning.Settings.enemyHealthMultiplier);
             Check(enemy.maxHealth == expectedHealth, "Blood Saber did not use 2000 as its base health.");
-            var skin = boss.transform.Find("Visual/Boss art").GetComponent<SpriteRenderer>();
-            Check(skin.sprite.texture == Resources.Load<Texture2D>("SlashDemo/Cultivators/BloodSaberCultivator-Directions-v1"),
+            var skin = boss.transform.Find("Visual/Boss art")?.GetComponent<SpriteRenderer>();
+            Check(boss.Model != null
+                ? skin == null && boss.Model.Renderer.sharedMaterial.mainTexture == Resources.Load<Texture2D>("SlashDemo/Cultivators/BloodSaberCultivator-Front-v3")
+                : skin != null && skin.sprite.texture == Resources.Load<Texture2D>("SlashDemo/Cultivators/BloodSaberCultivator-Directions-v1"),
                 "The final boss is using the wrong artwork.");
             Check(boss.GetComponent<WildernessNavigation>().Walkable(boss.transform.position),
                 "Final boss spawn overlaps the battlefield boundary.");
             CheckFinalBattleGate(arena, enemy, closed: true);
             if (exerciseSkills)
             {
-                CheckBossLocomotion(arena, enemy, skin);
-                CheckBossSkills(arena, enemy, boss);
+                if (boss.Model != null) BloodSaberValidation.CheckCombat(arena, enemy, boss);
+                else
+                {
+                    CheckBossLocomotion(arena, enemy, skin);
+                    CheckBossSkills(arena, enemy, boss);
+                }
                 CheckBloodMist(arena, enemy, boss, skin);
                 CheckBloodDagger(arena, enemy, boss);
                 CheckBloodFrenzy(arena, enemy, boss);
@@ -1154,9 +1180,9 @@ namespace SlashDemo.Editor
             var body = boss.GetComponent<Rigidbody2D>();
             var navigation = boss.GetComponent<WildernessNavigation>();
             var warning = boss.GetComponent<ObliqueActor>().GroundWarning;
-            var gait = skin.GetComponent<HeroWalkMesh>();
-            var blade = skin.transform.Find("Saber blade");
-            var bladeMesh = blade.GetComponent<MeshFilter>().sharedMesh;
+            var gait = skin?.GetComponent<HeroWalkMesh>();
+            var blade = boss.Model?.Root.Find("Saber") ?? skin.transform.Find("Saber blade");
+            float Opacity() => boss.Model?.Renderer.sharedMaterial.GetFloat("_Opacity") ?? skin.color.a;
             var immunity = typeof(SlashPlayer).GetField("invulnerability",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
             var aim = typeof(SlashPlayer).GetProperty(nameof(SlashPlayer.Aim));
@@ -1184,10 +1210,10 @@ namespace SlashDemo.Editor
                 Check(boss.CastingSkill == "血雾突袭" && warning.gameObject.activeSelf,
                     "Blood Saber did not telegraph the ambush at range.");
                 boss.SendMessage("Tick", .30f);
-                Check(skin.color.a < .3f && Vector2.Distance(body.position, start) < .01f,
+                Check(Opacity() < .3f && Vector2.Distance(body.position, start) < .01f,
                     "Blood Saber moved before dissolving into mist.");
                 boss.SendMessage("Tick", .13f);
-                Check(skin.color.a == 1 && navigation.Walkable(body.position) && body.position.x > distant.x + .4f
+                Check(Opacity() == 1 && navigation.Walkable(body.position) && body.position.x > distant.x + .4f
                     && warning.gameObject.activeSelf && boss.CastingSkill == "血雾突袭",
                     "Blood Saber did not reappear behind the player with a slash warning.");
             }
@@ -1204,14 +1230,15 @@ namespace SlashDemo.Editor
                 Vector2 unobstructed = body.position;
                 Check(Mathf.Abs(unobstructed.y - distant.y) < .05f && player.Health == previousHealth,
                     "The open rear landing was offset or dealt damage on arrival.");
-                gait.Refresh();
-                Vector2 restAxis = SaberRestAxis(bladeMesh);
-                Vector2 restEdge = -Mathf.Sign(restAxis.x) * Vector2.Perpendicular(restAxis);
+                gait?.Refresh();
+                Vector2 restAxis = boss.Model != null ? Vector2.down : SaberRestAxis(blade.GetComponent<MeshFilter>().sharedMesh);
+                Vector2 restEdge = boss.Model != null ? Vector2.left : -Mathf.Sign(restAxis.x) * Vector2.Perpendicular(restAxis);
                 Vector3 ready = blade.TransformDirection(restAxis);
                 for (int frame = 0; frame < 13; frame++)
                 {
                     boss.SendMessage("Tick", .03f);
-                    gait.Refresh();
+                    gait?.Refresh();
+                    if (frame == 4) BloodSaberValidation.RenderSkill(arena, boss.transform.position, "mist");
                     Vector3 axis = blade.TransformDirection(restAxis);
                     Vector3 edge = blade.TransformDirection(restEdge);
                     Vector3 leading = Vector3.Cross(Vector3.forward, axis).normalized;
@@ -1226,12 +1253,12 @@ namespace SlashDemo.Editor
                     "The quick slash did not hit once for the reduced damage at the end of its warning.");
                 Check(enemy.Health == bossHealthBeforeSlash + 10 * slashDamage,
                     "Blood Saber did not heal for 10 times the damage actually dealt.");
-                gait.Refresh();
+                gait?.Refresh();
                 Quaternion lastBladeRotation = blade.rotation;
                 for (int frame = 0; frame < 51; frame++)
                 {
                     boss.SendMessage("Tick", .01f);
-                    gait.Refresh();
+                    gait?.Refresh();
                     Check(Quaternion.Angle(lastBladeRotation, blade.rotation) < 30,
                         "The ambush blade flipped while following through or returning to carry.");
                     lastBladeRotation = blade.rotation;
@@ -1308,8 +1335,9 @@ namespace SlashDemo.Editor
                 boss.SendMessage("Tick", windup - .01f);
                 Check(boss.CastingSkill == "追魂血匕", "Blood Dagger launched before its shortened windup ended.");
                 var gait = boss.GetComponentInChildren<HeroWalkMesh>();
-                gait.Refresh();
-                Check(gait.transform.Find("Saber support arm").GetComponent<MeshRenderer>().enabled,
+                gait?.Refresh();
+                Check(boss.Model != null ? boss.Model.Root.InverseTransformPoint(boss.Model.Palm).z > .5f
+                    : gait.transform.Find("Saber support arm").GetComponent<MeshRenderer>().enabled,
                     "The throwing arm did not articulate in the side view.");
                 boss.SendMessage("Tick", .02f);
                 Check(boss.CastingSkill == null && dagger.gameObject.activeSelf && !mist.enabled && Position() == center,
@@ -1338,7 +1366,10 @@ namespace SlashDemo.Editor
                 Check((Position() - first - Vector2.down * (.25f * 2.35f)).sqrMagnitude < .0001f && player.Health == health,
                     "Blood Dagger did not steer toward the player's current position.");
                 Check(Vector3.Angle(dagger.right, -arena.View.Up) < 1f, "The dagger tip did not follow its turn toward the player.");
+                var wake=effects.Find("Blood dagger trail").GetComponent<LineRenderer>();
+                Check(wake.enabled && wake.positionCount>2,"Missing curved dagger trail");
                 boss.SendMessage("Tick", .8f);
+                Check(!wake.enabled,"Dagger trail remained after impact");
                 Check(!dagger.gameObject.activeSelf && mist.enabled && (Vector2)mist.transform.position == Position()
                     && Mathf.Abs(mist.transform.localScale.x - 3.12f) < .005f,
                     "A Blood Dagger hit did not leave the expanded mist patch at the blast point.");
@@ -1359,7 +1390,14 @@ namespace SlashDemo.Editor
                 for (int i = 0; i < 5; i++)
                 {
                     player.Teleport(center + Vector2.right * (i % 2 == 0 ? 7 : -7));
-                    boss.SendMessage("Tick", 1f);
+                    if (i == 0)
+                    {
+                        for (int frame = 0; frame < 32; frame++) boss.SendMessage("Tick", 1f / 32);
+                        Check(Vector3.Distance(wake.GetPosition(0), wake.GetPosition(wake.positionCount - 1)) > .3f,
+                            "Blood dagger trail did not extend behind the moving dagger");
+                        BloodSaberValidation.RenderSkill(arena, center, "dagger");
+                    }
+                    else boss.SendMessage("Tick", 1f);
                     Check(dagger.gameObject.activeSelf && !mist.enabled, "Blood Dagger burst before its six-second flight expired.");
                 }
                 player.Teleport(center - Vector2.right * 7);
@@ -1398,17 +1436,22 @@ namespace SlashDemo.Editor
             float attackRange = enemy.attackRange;
             var body = boss.GetComponent<Rigidbody2D>();
             var gait = boss.GetComponentInChildren<HeroWalkMesh>();
-            var robe = gait.transform.Find("Walking mesh").GetComponent<MeshRenderer>();
-            var sleeve = gait.transform.Find("Saber arm").GetComponent<MeshRenderer>();
-            var blade = gait.transform.Find("Saber blade").GetComponent<MeshRenderer>();
-            var supportSleeve = gait.transform.Find("Saber support arm").GetComponent<MeshRenderer>();
-            var sleeveMesh = sleeve.GetComponent<MeshFilter>().sharedMesh;
-            var supportMesh = supportSleeve.GetComponent<MeshFilter>().sharedMesh;
+            var robe = gait?.transform.Find("Walking mesh").GetComponent<MeshRenderer>();
+            var sleeve = gait?.transform.Find("Saber arm").GetComponent<MeshRenderer>();
+            var blade = gait?.transform.Find("Saber blade").GetComponent<MeshRenderer>();
+            var supportSleeve = gait?.transform.Find("Saber support arm").GetComponent<MeshRenderer>();
+            var sleeveMesh = sleeve?.GetComponent<MeshFilter>().sharedMesh;
+            var supportMesh = supportSleeve?.GetComponent<MeshFilter>().sharedMesh;
             var materials = new MaterialPropertyBlock();
 
             void CheckGlow(float intensity)
             {
-                gait.Refresh();
+                gait?.Refresh();
+                if (boss.Model != null)
+                {
+                    Check(boss.Model.Renderer.sharedMaterial.GetFloat("_Frenzy") == intensity, "3D frenzy glow");
+                    return;
+                }
                 blade.GetPropertyBlock(materials);
                 Check(Mathf.Approximately(materials.GetFloat("_SaberBladeGlow"), intensity),
                     "Blood Frenzy glow did not follow the buff on the saber blade.");
@@ -1434,10 +1477,10 @@ namespace SlashDemo.Editor
                 float baselineSpeed = ChaseSpeed();
                 Check(baselineSpeed > 0, "Blood Saber did not pursue for the speed test.");
                 CheckGlow(0);
-                var restArm = sleeveMesh.vertices;
-                int shoulder = NearestVertex(restArm, new Vector2(-.112f, .674f));
-                int elbow = NearestVertex(restArm, new Vector2(-.141f, .569f));
-                int hand = NearestVertex(restArm, new Vector2(-.147f, .464f));
+                var restArm = sleeveMesh?.vertices;
+                int shoulder = restArm == null ? -1 : NearestVertex(restArm, new Vector2(-.112f, .674f));
+                int elbow = restArm == null ? -1 : NearestVertex(restArm, new Vector2(-.141f, .569f));
+                int hand = restArm == null ? -1 : NearestVertex(restArm, new Vector2(-.147f, .464f));
                 player.invincible = true;
                 for (int i = 0; i < 2; i++)
                 {
@@ -1458,22 +1501,34 @@ namespace SlashDemo.Editor
                     && Resources.Load<Texture2D>(frenzy.iconResource) != null,
                     "Blood Frenzy did not spend ten percent of current health or show its timed status icon.");
                 CheckGlow(1);
-                var raisedArm = sleeveMesh.vertices;
-                Check(raisedArm[elbow].y < raisedArm[shoulder].y
-                    && raisedArm[elbow].y < raisedArm[hand].y,
-                    "Blood Frenzy did not raise the blade with one bent arm.");
-                Check((raisedArm[hand] - blade.transform.localPosition).sqrMagnitude < .0008f,
-                    "Blood Frenzy's raised hand slipped off the handle.");
-                Vector2 restingOffhand = new Vector2(.145f, .446f);
-                Check(supportSleeve.enabled, "Blood Frenzy did not animate the free arm.");
-                var offhandVertices = supportMesh.vertices;
-                int offhand = NearestVertex(robe.GetComponent<MeshFilter>().sharedMesh.vertices, restingOffhand);
-                Check(offhandVertices[offhand].y > restingOffhand.y + .08f
-                    && (offhandVertices[offhand] - blade.transform.localPosition).sqrMagnitude > .03f,
-                    "Blood Frenzy's free hand did not lift separately from the saber.");
-                boss.SendMessage("Tick", .5f);
-                gait.Refresh();
-                Check(!supportSleeve.enabled, "Blood Frenzy did not settle its free arm after casting.");
+                if (boss.Model != null)
+                {
+                    var root = boss.Model.Root;
+                    Check(root.InverseTransformPoint(boss.Model.Grip).y > 1.8f
+                        && root.InverseTransformPoint(boss.Model.Palm).y > 1.35f
+                        && Vector3.Distance(boss.Model.Palm, boss.Model.Grip) > .5f, "3D frenzy arm pose");
+                }
+                else
+                {
+                    var raisedArm = sleeveMesh.vertices;
+                    Check(raisedArm[elbow].y < raisedArm[shoulder].y
+                        && raisedArm[elbow].y < raisedArm[hand].y,
+                        "Blood Frenzy did not raise the blade with one bent arm.");
+                    Check((raisedArm[hand] - blade.transform.localPosition).sqrMagnitude < .0008f,
+                        "Blood Frenzy's raised hand slipped off the handle.");
+                    Vector2 restingOffhand = new Vector2(.145f, .446f);
+                    Check(supportSleeve.enabled, "Blood Frenzy did not animate the free arm.");
+                    var offhandVertices = supportMesh.vertices;
+                    int offhand = NearestVertex(robe.GetComponent<MeshFilter>().sharedMesh.vertices, restingOffhand);
+                    Check(offhandVertices[offhand].y > restingOffhand.y + .08f
+                        && (offhandVertices[offhand] - blade.transform.localPosition).sqrMagnitude > .03f,
+                        "Blood Frenzy's free hand did not lift separately from the saber.");
+                }
+                boss.SendMessage("Tick", .16f);
+                BloodSaberValidation.RenderSkill(arena,boss.transform.position,"frenzy");
+                boss.SendMessage("Tick", .34f);
+                gait?.Refresh();
+                Check(boss.Model != null ? boss.Model.Root.InverseTransformPoint(boss.Model.Palm).y < 1.25f : !supportSleeve.enabled, "Blood Frenzy did not settle its free arm after casting.");
                 Check(Mathf.Abs(ChaseSpeed() - baselineSpeed * 1.10f) < .01f,
                     "Blood Frenzy did not increase the boss's pursuit speed by ten percent.");
                 boss.SendMessage("Tick", .04f);
@@ -1611,13 +1666,13 @@ namespace SlashDemo.Editor
                 boss.SendMessage("Tick", .20f);
                 Check(boss.CastingSkill == "贯血刀", "Could not interrupt a live attack to test the transition.");
                 var gait = boss.GetComponentInChildren<HeroWalkMesh>();
-                var blade = gait.transform.Find("Saber blade");
+                var blade = boss.Model?.Root.Find("Saber") ?? gait.transform.Find("Saber blade");
                 var bladeRenderer = blade.GetComponent<MeshRenderer>();
-                gait.Refresh();
+                gait?.Refresh();
                 Vector3 previousGrip = blade.localPosition;
                 Quaternion previousBladeAngle = blade.localRotation;
                 enemy.TakeHit(1, Vector2.zero, 0);
-                gait.Refresh();
+                gait?.Refresh();
                 Check((blade.localPosition - previousGrip).sqrMagnitude < .000001f
                     && Quaternion.Angle(previousBladeAngle, blade.localRotation) < .1f,
                     "The phase transition snapped the saber away from its previous pose.");
@@ -1633,14 +1688,14 @@ namespace SlashDemo.Editor
                 enemy.TakeHit(20, Vector2.zero, 0);
                 Check(enemy.Health == transitionHealth, "Blood Saber took damage at the start of the transition.");
                 boss.SendMessage("Tick", transitionWindup * .75f);
-                gait.Refresh();
-                Check(!bladeRenderer.enabled, "Blood Saber exposed the blade through its back during the transition stab.");
+                gait?.Refresh();
+                Check(boss.Model != null ? boss.Model.Root.InverseTransformPoint(boss.Model.Grip).z > .4f : !bladeRenderer.enabled, "Blood Saber exposed the blade through its back during the transition stab.");
                 enemy.TakeHit(20, Vector2.zero, 0);
                 Check(enemy.Health == transitionHealth && !mist.enabled,
                     "Blood Saber took damage or raised the arena fog before blade contact.");
                 boss.SendMessage("Tick", transitionWindup);
-                gait.Refresh();
-                Check(!bladeRenderer.enabled, "Blood Saber's planted blade showed between its boots during recovery.");
+                gait?.Refresh();
+                Check(boss.Model != null ? Mathf.Abs(boss.Model.Tip.z) < .001f : !bladeRenderer.enabled, "Blood Saber's planted blade showed between its boots during recovery.");
                 Check(mist.enabled && player.Health == health && !temporaryMist.enabled
                     && !warning.gameObject.activeSelf && CountBossEffectLines(effects) == 0,
                     "The blade contact did not raise only the permanent arena fog.");
@@ -1650,8 +1705,8 @@ namespace SlashDemo.Editor
                     "The invulnerability icon stopped counting down during transition recovery.");
                 player.Teleport(definition.Ground(755, 475));
                 boss.SendMessage("Tick", .75f);
-                gait.Refresh();
-                Check(bladeRenderer.enabled, "Blood Saber did not restore the blade to its carry pose.");
+                gait?.Refresh();
+                Check(boss.Model != null ? boss.Model.Tip.z < -.1f : bladeRenderer.enabled, "Blood Saber did not restore the blade to its carry pose.");
                 enemy.TakeHit(1, Vector2.zero, 0);
                 Check(enemy.Health == transitionHealth - 1 && transitionBuff.GetValue(boss) == null,
                     "Blood Saber retained invulnerability or its icon after withdrawing the blade.");
@@ -1906,7 +1961,8 @@ namespace SlashDemo.Editor
                         "Final boss did not reach a separate contact pose for " + skills[skill]);
                     Check(Quaternion.Angle(planted, model.localRotation) < .1f, "Final boss pitched its entire model at impact.");
                     int active = CountBossEffectLines(effects);
-                    Check(active > (boss.CastingSkill == null ? 0 : 2) && particles.ActiveCount > 0,
+                    Check(active > (boss.CastingSkill == null ? 0 : 2) &&
+                        (bell ? particles.ActiveCount > 0 : particles == null || particles.ActiveCount == 0),
                         "Final boss did not release contact effects for " + skills[skill]);
                     boss.SendMessage("Tick", followStep);
                     gait.Refresh();
@@ -1950,7 +2006,8 @@ namespace SlashDemo.Editor
             Check(warning.gameObject.activeSelf, "Final boss stopped using skills after its first rotation.");
             boss.SendMessage("Stop");
             Check(!warning.gameObject.activeSelf && boss.CastingSkill == null, "Final boss retained a warning after stopping.");
-            Check(CountBossEffectLines(effects) == 0 && particles.ActiveCount == 0, "Final boss retained skill effects after stopping.");
+            Check(CountBossEffectLines(effects) == 0 && (particles == null || particles.ActiveCount == 0),
+                "Final boss retained skill effects after stopping.");
             if (!bell)
             {
                 CheckSaberTorsoFacings(arena, enemy, boss, skin, gait,

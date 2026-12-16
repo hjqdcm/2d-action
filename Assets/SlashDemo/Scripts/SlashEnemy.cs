@@ -31,7 +31,9 @@ namespace SlashDemo
         internal bool IsStunned => Time.timeAsDouble < stunnedUntil;
         public bool IsChasing => Alive && !trainingDummy && !IsStunned && foxCombat?.HoldsPosition != true && (bearCombat?.IsChasing ?? snakeCombat?.IsChasing
             ?? apeCombat?.IsChasing ?? cultivator?.IsChasing ?? finalBoss?.IsChasing ?? phase == Phase.Chase);
-        public float Radius => GetComponent<CircleCollider2D>().radius;
+        CircleCollider2D hitCircle;
+        public float Radius => (hitCircle ? hitCircle : hitCircle = GetComponent<CircleCollider2D>()).radius;
+        internal Vector2 BodyPosition => body.position;
 
         internal void Stun(float duration)
         {
@@ -54,6 +56,8 @@ namespace SlashDemo
         float timer, flash;
         float deathAge;
         const float DeathDuration = 0.26f;
+        internal float DeathProgress => Mathf.Clamp01(deathAge / DeathDuration);
+        internal float HitFlash => Alive ? Mathf.Clamp01(flash * 10) : 0;
         int baseHealth;
         float baseSpeed;
         BearDemon bear;
@@ -66,6 +70,7 @@ namespace SlashDemo
         FoxCombat foxCombat;
         AscensionCultivator cultivator;
         EvilCultivatorBoss finalBoss;
+        CultivatorRig cultivatorRig;
         long trainingDamage;
         double trainingFirstHit, trainingLastHit;
 
@@ -80,6 +85,7 @@ namespace SlashDemo
             navigation = GetComponent<WildernessNavigation>();
             cultivator = GetComponent<AscensionCultivator>();
             finalBoss = GetComponent<EvilCultivatorBoss>();
+            cultivatorRig = (CultivatorRig)finalBoss?.Model ?? cultivator?.Model;
             visual = transform.Find("Visual");
             Health = maxHealth;
             presentation = GetComponent<ObliqueActor>();
@@ -134,11 +140,15 @@ namespace SlashDemo
                     sprites[i].color = color;
                 }
                 presentation.SetPose(Vector2.zero, 0, t * -25);
+                cultivatorRig?.Death(t);
+                if (fox != null && fox.Model != null) fox.Model.DeathProgress = t;
                 presentation.SetDeathProgress(t);
                 if (t >= 1) Destroy(gameObject);
                 return;
             }
             flash = Mathf.Max(0, flash - Time.deltaTime);
+            cultivatorRig?.Flash(flash * 10);
+            if (fox != null && fox.Model != null) fox.Model.Flash = flash * 10;
             for (int i = 0; i < sprites.Length; i++)
             {
                 sprites[i].color = flash > 0 ? Color.white : colors[i];
@@ -203,8 +213,9 @@ namespace SlashDemo
                 if (bear != null) toward = bear.ChaseDirection(body.position, arena.Player.transform.position);
                 if (navigation != null) toward = navigation.ChaseDirection(body.position, arena.Player.transform.position);
                 Vector2 separation = Vector2.zero;
-                foreach (var other in arena.Enemies)
+                for (int i = 0; i < arena.Enemies.Count; i++)
                 {
+                    var other = arena.Enemies[i];
                     if (other == this || other == null || !other.Alive || (other.apeCombat != null && other.apeCombat.IsAirborne)) continue;
                     Vector2 away = body.position - (Vector2)other.transform.position;
                     float gap = snake != null || ape != null ? Radius + other.Radius + .65f : 1.1f;

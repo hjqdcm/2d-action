@@ -97,9 +97,9 @@ namespace SlashDemo.Editor
             var cultivator = enemy.GetComponent<AscensionCultivator>();
             Check(cultivator != null && enemy.Alive && cultivator.Navigation.Walkable(enemy.transform.position), "Invalid cultivator spawn.");
             int path = (int)cultivator.CultivationPath;
-            Check(enemy.GetComponentInChildren<SpriteRenderer>() != null
-                && enemy.transform.Find("Visual/Cultivator art").GetComponent<SpriteRenderer>().sprite.texture.name.EndsWith("Cultivator-v1"),
-                "Cultivator art is missing.");
+            Check(cultivator.Model != null && cultivator.Model.Renderer.enabled
+                && cultivator.Model.Renderer.sharedMaterial.mainTexture.name == cultivator.CultivationPath + "Cultivator-v1"
+                && enemy.transform.Find("Visual/Cultivator art") == null, "Missing or duplicated 3D cultivator.");
             var settings = arena.Tuning.Settings;
             float multiplier = Mathf.Pow(1.2f, expectedRound - 1);
             int hp = Mathf.RoundToInt(Mathf.RoundToInt(Health[path] * settings.enemyHealthMultiplier) * multiplier);
@@ -356,9 +356,12 @@ namespace SlashDemo.Editor
             Check(warning.gameObject.activeInHierarchy && !enemy.IsChasing, "Opponent did not warn before attacking.");
             var line = warning.GetComponentInChildren<LineRenderer>();
             var lockedOutline = line.GetPosition(1);
+            var model = cultivator.Model;
+            Check(Vector3.Dot(model.Root.forward, aim) > .999f, "3D caster did not align to the telegraph.");
             player.Teleport(origin - aim * (enemy.attackRange + 2));
             float windup = (float)CastWindup.GetValue(cultivator);
             TickCombat.Invoke(cultivator, new object[] { windup * .5f });
+            Check(Vector3.Dot(model.Root.forward, aim) > .999f, "3D caster turned away from a locked telegraph.");
             Check(warning.gameObject.activeSelf && line.GetPosition(1) == lockedOutline,
                 "The warning moved after locking onto the player.");
             TickCombat.Invoke(cultivator, new object[] { windup * .5f + .01f });
@@ -803,6 +806,8 @@ namespace SlashDemo.Editor
             if (player.Health >= walkingHealth) return;
             InputSystem.onBeforeUpdate -= InjectWalk;
             InputSystem.RemoveDevice(walkingKeyboard);
+            if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+                BloodSaberValidation.RenderArena(arena.WorldCamera, opponent.GetComponent<AscensionCultivator>().CultivationPath + "Cultivator");
             Check(player.TotalSwings > walkingSwings && player.transform.position.x > walkStart.x + .7f,
                 "Player was not walking and attacking before taking damage.");
             Check(Vector2.Distance(opponent.transform.position, opponentStart) > .15f,

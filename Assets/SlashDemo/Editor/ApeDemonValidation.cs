@@ -5,7 +5,6 @@ using System.Reflection;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.Rendering.Universal;
 
 namespace SlashDemo.Editor
 {
@@ -45,68 +44,9 @@ namespace SlashDemo.Editor
         }
         static void VerifyGait()
         {
-            var enemy=pack[0]; var gait=enemy.GetComponent<ApeAnimation>();
-            var source=enemy.transform.Find("Visual/Mountain ape skin").GetComponent<SpriteRenderer>();
-            var renderer=gait.SkinRenderer; var camera=arena.WorldCamera;
-            int oldMask=camera.cullingMask,oldLayer=renderer.gameObject.layer;
-            Color background=camera.backgroundColor; var clear=camera.clearFlags;
-            bool post=camera.GetUniversalAdditionalCameraData().renderPostProcessing,flip=source.flipX;
-            var uv=gait.DeformedMesh.uv; float scale=arena.View.characterScale;
-            var soleSamples = new[] { new Vector2(.29f, .105f), new Vector2(.73f, .14f) };
-            var soleVertices = soleSamples.Select(sole => MeshIndex(uv, sole)).ToArray();
-            var paintSamples = new[] { new Vector2(.27f,.10f), new Vector2(.70f,.13f), new Vector2(.22f,.31f), new Vector2(.88f,.22f), new Vector2(.71f,.80f) };
-            var paintVertices = paintSamples.Select(point => MeshIndex(uv, point)).ToArray();
-            gait.Advance(Vector2.zero,1,false); gait.SetAttackPose(ApeCombat.State.Pursuit, 0); gait.Refresh();
-            var rest=gait.DeformedMesh.vertices;
-            var soleDistances = soleVertices.Select((vertex, leg) => Vector3.Distance(rest[vertex], gait.FootPosition(leg))).ToArray();
-            try
-            {
-                for(int frame=0;frame<48;frame++)
-                {
-                    source.flipX=frame>=32;
-                    Vector2 direction = source.flipX ? Vector2.left : Vector2.right;
-                    gait.Advance(direction*(ApeAnimation.CycleDistance*scale/32),.04f,true); gait.Refresh();
-                    var pose=gait.DeformedMesh.vertices;
-                    for (int leg = 0; leg < soleVertices.Length; leg++)
-                        Check(Mathf.Abs(Vector3.Distance(pose[soleVertices[leg]], gait.FootPosition(leg)) - soleDistances[leg]) < .002f,
-                            "The visible sole drifted away from its footfall.");
-                    foreach (int a in paintVertices)
-                    {
-                        int b = a + 1;
-                        Check(Mathf.Abs(Vector3.Distance(rest[a],rest[b])-Vector3.Distance(pose[a],pose[b]))<.002f,"Walking distorted hand/foot/head paint.");
-                    }
-                    Check(gait.DeformedMesh.uv.SequenceEqual(uv),"Walking changed artwork UVs.");
-                    Vector3 oldPos=camera.transform.position; float oldZoom=camera.orthographicSize;
-                    renderer.gameObject.layer=31;camera.cullingMask=1<<31;camera.backgroundColor=Color.black;
-                    camera.clearFlags=CameraClearFlags.SolidColor;camera.GetUniversalAdditionalCameraData().renderPostProcessing=false;
-                    camera.transform.position=enemy.transform.position+arena.View.Up*1.1f-ObliqueProjection.Forward(arena.View.elevation)*20;
-                    camera.orthographicSize=2.2f;
-                    var image=ManorOcclusionValidation.Capture(camera);
-                    for(int limb=0;limb<4;limb++)
-                    {
-                        var p=camera.WorldToViewportPoint(renderer.transform.TransformPoint(gait.JointPosition(limb)));
-                        Color color=image.GetPixel(Mathf.Clamp((int)(p.x*image.width),0,image.width-1),Mathf.Clamp((int)(p.y*image.height),0,image.height-1));
-                        Check(color.r+color.g+color.b>.06f,"Ape shoulder/hip reveals background at frame "+frame+" limb "+limb);
-                    }
-                    UnityEngine.Object.Destroy(image);
-                    camera.transform.position=oldPos;camera.orthographicSize=oldZoom;renderer.gameObject.layer=oldLayer;
-                    camera.cullingMask=oldMask;camera.backgroundColor=background;camera.clearFlags=clear;
-                    camera.GetUniversalAdditionalCameraData().renderPostProcessing=post;
-                    Capture("Gait/frame-"+frame.ToString("D3"),enemy.transform.position+arena.View.Up*1.1f,2.2f);
-                }
-                float phase=gait.Phase;gait.Advance(Vector2.right,0,true);Check(gait.Phase==phase,"Frozen step advanced gait.");
-                gait.Advance(Vector2.zero,1,false);gait.Refresh();Check(gait.Blend==0,"Stopped ape kept stepping.");
-                phase=gait.Phase;gait.Advance(Vector2.right*20,.1f,true);Check(gait.Phase==phase,"Teleport advanced gait phase.");
-                Check(ApeAnimation.Footfall(.2f).y==0&&ApeAnimation.Footfall(.8f).y>.1f,"Foot contact and lift phases are missing.");
-                Debug.Log("APE_GAIT_PASS: 48 walking/mirrored poses; stable hands/feet/head; continuous joints; fixed UVs; four GPU-covered joints per pose; planted/lifted feet; stop/freeze/teleport.");
-            }
-            finally
-            {
-                source.flipX=flip;gait.Advance(Vector2.zero,1,false);gait.Refresh();
-                renderer.gameObject.layer=oldLayer;camera.cullingMask=oldMask;camera.backgroundColor=background;camera.clearFlags=clear;
-                camera.GetUniversalAdditionalCameraData().renderPostProcessing=post;
-            }
+            WildernessModelValidation.VerifyWalk(pack[0].GetComponent<ApeAnimation>(),arena.View.characterScale);
         }
+
         static void VerifyWallPursuit(SlashEnemy enemy, Rigidbody2D body)
         {
             var map = arena.Travel.ActiveMap;
@@ -167,12 +107,12 @@ namespace SlashDemo.Editor
             for (int i = 0; i < 16; i++)
             { combat.Tick(enemy.windupTime / 16 + .00001f); animation.Refresh(); Capture("Palm/frame-" + i.ToString("D3"), arena.View.Up * .7f); }
             Check(combat.Current == ApeCombat.State.PalmSwing && combat.DamageEvents == events, "Palm hit before the swing.");
-            Vector3 drawnFist = MeshPoint(animation, .88f, .20f);
+            Vector3 drawnFist = animation.FistPosition(0);
             for (int i = 0; i < 16; i++)
             {
                 combat.Tick(ApeCombat.PalmDuration / 16); animation.Refresh();
                 if (i == 8)
-                    Check(Vector3.Distance(drawnFist, MeshPoint(animation, .88f, .20f)) > .5f && sweep.enabled && !arc.enabled,
+                    Check(Vector3.Distance(drawnFist, animation.FistPosition(0)) > .5f && sweep.enabled && !arc.enabled,
                         "Palm did not sweep its fist and trail during the strike.");
                 Capture("Palm/frame-" + (16 + i).ToString("D3"), arena.View.Up * .7f);
             }
@@ -197,6 +137,7 @@ namespace SlashDemo.Editor
             Check(!enemy.Alive && !actor.GroundWarning.gameObject.activeSelf && arena.Travel.Portal == null, "Death cleanup or early portal incorrect.");
             foreach (var other in pack.Skip(1)) other.TakeHit(100000, Vector2.zero, 0);
             Check(arena.Enemies.Count == 0 && arena.Travel.Portal != null, "Ape clear did not spawn a portal.");
+            Check(arena.Travel.TrySkipLoot() && !arena.Paused, "Close the reward panel before waiting for death animations.");
             Debug.Log("APE_COMBAT_PASS: locked palm; takeoff target and warning; untargetable in flight; safe landings, dodge, pause, particles and cleanup.");
         }
 
@@ -210,8 +151,8 @@ namespace SlashDemo.Editor
             float groundedLabelHeight = actor.LabelHeight;
             combat.Stop(); Set(combat, "nextPound", 0f); Set(arena.Player, "invulnerability", 0f);
             animation.Refresh();
-            float leftFistHeight = MeshPoint(animation, .22f, .30f).y;
-            float rightFistHeight = MeshPoint(animation, .88f, .20f).y;
+            float leftFistHeight = animation.FistPosition(1).y;
+            float rightFistHeight = animation.FistPosition(0).y;
             float footHeight = animation.FootPosition(1).y;
             arena.Player.Teleport(Vector2.down * (ApeCombat.PoundRadius * .9f)); Physics2D.SyncTransforms();
             int health = arena.Player.Health, events = combat.DamageEvents;
@@ -254,8 +195,8 @@ namespace SlashDemo.Editor
                     Check(Vector2.Distance(body.position, target) < Vector2.Distance(takeoff, target)
                         && Vector3.Dot(enemy.transform.Find("Visual").localPosition, arena.View.Up) > 1, "Ape did not jump toward the target.");
                     Check(actor.LabelHeight > groundedLabelHeight + 1, "The ape's health label did not follow its jump.");
-                    Check(MeshPoint(animation, .22f, .30f).y > leftFistHeight + .25f
-                        && MeshPoint(animation, .88f, .20f).y > rightFistHeight + .25f
+                    Check(animation.FistPosition(1).y > leftFistHeight + .25f
+                        && animation.FistPosition(0).y > rightFistHeight + .25f
                         && animation.FootPosition(1).y > footHeight + .2f, "Pound did not raise both fists and tuck its feet.");
                 }
                 Capture("Pound/frame-" + (20 + i).ToString("D3"), focus);
@@ -315,16 +256,6 @@ namespace SlashDemo.Editor
             Check(combat.IsAirborne, "Pound did not take off.");
         }
 
-        static Vector3 MeshPoint(ApeAnimation animation, float x, float y)
-            => animation.DeformedMesh.vertices[MeshIndex(animation.DeformedMesh.uv, new Vector2(x, y))];
-
-        static int MeshIndex(Vector2[] uv, Vector2 sample)
-        {
-            int closest = 0;
-            for (int i = 1; i < uv.Length; i++)
-                if ((uv[i] - sample).sqrMagnitude < (uv[closest] - sample).sqrMagnitude) closest = i;
-            return closest;
-        }
         static void Tick()
         {
             if (!SessionState.GetBool(Key, false) || EditorApplication.isCompiling || !EditorApplication.isPlaying) return;

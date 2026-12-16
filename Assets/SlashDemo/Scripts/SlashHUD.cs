@@ -1352,7 +1352,7 @@ namespace SlashDemo
             Box(new Rect(detailX, viewport.y + 67, detailWidth, 1), Bronze);
 
             var portrait = new Rect(detailX, viewport.y + 82, 324, viewport.height - 82);
-            if (entry.FirstClearReward is AlchemyEntry reward)
+            if (entry.GuaranteedDrop is AlchemyEntry reward)
             {
                 const float rewardHeight = 72, rewardGap = 10;
                 portrait.height -= rewardHeight + rewardGap;
@@ -1361,7 +1361,7 @@ namespace SlashDemo
                 Outline(rewardCard, Bronze);
                 if (Event.current.type == EventType.Repaint)
                     DrawHudIcon(new Rect(rewardCard.x + 10, rewardCard.y + 8, 56, 56), reward.IconResource);
-                Label(new Rect(rewardCard.x + 78, rewardCard.y + 8, rewardCard.width - 88, 23), "首胜掉落", codexBody, Color.white);
+                Label(new Rect(rewardCard.x + 78, rewardCard.y + 8, rewardCard.width - 88, 23), "每次击败必掉", codexBody, Color.white);
                 Label(new Rect(rewardCard.x + 78, rewardCard.y + 32, rewardCard.width - 88, 29), reward.Name,
                     codexHeading, AlchemyNameColors[(int)reward.Quality]);
             }
@@ -1631,8 +1631,8 @@ namespace SlashDemo
 
             string title = travel.Current switch
             {
-                TravelDestination.HiddenCavern => "山洞首胜",
-                TravelDestination.FinalBattle => "血刀首胜",
+                TravelDestination.HiddenCavern => "讨伐胜利",
+                TravelDestination.FinalBattle => "击败血刀邪修",
                 TravelDestination.AscensionPlatform => "升仙台结算 · 选择法宝",
                 _ => "山野通关 · 选择丹药"
             };

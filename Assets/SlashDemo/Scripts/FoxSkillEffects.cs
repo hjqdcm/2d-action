@@ -26,7 +26,8 @@ namespace SlashDemo
         readonly LineRenderer[] guardBrackets = new LineRenderer[4];
         readonly LineRenderer guardOutline;
         readonly LineRenderer rebirthWarning, rebirthHalo, rebirthCore;
-        readonly SpriteRenderer[] echoes = new SpriteRenderer[FoxCombat.MirageEchoCount];
+        readonly Renderer[] echoes = new Renderer[FoxCombat.MirageEchoCount];
+        readonly Material echoMaterial;
         readonly SpriteRenderer[] wisps = new SpriteRenderer[FoxDemon.TotalLives], orbitFlames = new SpriteRenderer[FoxCombat.FireCount];
         readonly SpriteRenderer[] rebirthFlames = new SpriteRenderer[28];
         readonly Vector2[] echoGround = new Vector2[FoxCombat.MirageEchoCount], echoFacing = new Vector2[FoxCombat.MirageEchoCount];
@@ -40,7 +41,7 @@ namespace SlashDemo
         float rebirthLastRadius, rebirthLastProgress;
         int rebirthEmberStep;
 
-        public FoxSkillEffects(SlashArena arena, Transform owner, Sprite fox)
+        public FoxSkillEffects(SlashArena arena, Transform owner, Sprite fox, FoxModel model)
         {
             view = arena.View;
             particles = BeastAttackParticles.For(arena, owner);
@@ -82,14 +83,33 @@ namespace SlashDemo
             DemoArt.Line("Dark shield rim", guardEmblem, shield, new Color(.14f, .07f, .11f, .97f), .13f, 6007, true);
             guardOutline = DemoArt.Line("Shield rim", guardEmblem, shield, GuardGold, .050f, 6008, true);
 
+            // Both illusions draw the same rest mesh. Only the real fox needs a skeleton.
+            if (model != null)
+            {
+                echoMaterial = new Material(model.Renderer.sharedMaterial) { hideFlags = HideFlags.DontSave };
+                echoMaterial.SetColor("_Tint", Illusion);
+            }
             for (int i = 0; i < echoes.Length; i++)
             {
                 echoArcs[i] = DemoArt.Line("Fox mirage strike tell " + i, ground, new Vector3[arc.positionCount], Illusion, .027f, -66);
-                echoes[i] = new GameObject("Fox mirage").AddComponent<SpriteRenderer>();
-                echoes[i].transform.SetParent(ground, false);
-                echoes[i].sprite = fox;
-                echoes[i].sharedMaterial = DemoArt.Material;
-                echoes[i].color = Illusion;
+                var echo = new GameObject("Fox mirage");
+                echo.transform.SetParent(ground, false);
+                if (model != null)
+                {
+                    echo.AddComponent<MeshFilter>().sharedMesh = model.Renderer.sharedMesh;
+                    echoes[i] = echo.AddComponent<MeshRenderer>();
+                    echoes[i].sharedMaterial = echoMaterial;
+                    echoes[i].shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    echoes[i].receiveShadows = false;
+                }
+                else
+                {
+                    var sprite = echo.AddComponent<SpriteRenderer>();
+                    sprite.sprite = fox;
+                    sprite.sharedMaterial = DemoArt.Material;
+                    sprite.color = Illusion;
+                    echoes[i] = sprite;
+                }
             }
             for (int i = 0; i < orbitFlames.Length; i++)
             {
@@ -269,7 +289,12 @@ namespace SlashDemo
             var image = echoes[index];
             image.transform.SetPositionAndRotation(AtGround(point), view.Rotation);
             image.transform.localScale = Vector3.one * view.characterScale;
-            image.flipX = target.x < point.x;
+            if (image is SpriteRenderer sprite) sprite.flipX = target.x < point.x;
+            else
+            {
+                image.transform.rotation = Hero360Model.FacingRotation(echoFacing[index]);
+                echoMaterial.SetVector("_ViewDirection", -ObliqueProjection.Forward(view.elevation));
+            }
             image.sortingOrder = ObliqueProjection.DepthOrder(point.y);
             image.enabled = true;
         }
@@ -620,6 +645,7 @@ namespace SlashDemo
         {
             if (ground != null) UnityEngine.Object.Destroy(ground.gameObject);
             trails.Destroy();
+            if (echoMaterial != null) UnityEngine.Object.Destroy(echoMaterial);
             if (flameSprite != null)
             {
                 UnityEngine.Object.Destroy(flameSprite.texture);

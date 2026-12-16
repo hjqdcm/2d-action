@@ -11,6 +11,7 @@ namespace SlashDemo
         const float MoveSpeed = 3.65f;
         Sprite art;
         SlashEnemy enemy;
+        public FoxModel Model { get; private set; }
         SlashTuningSettings tuning;
 
         public int Life { get; private set; } = 1;
@@ -62,7 +63,9 @@ namespace SlashDemo
             fox.enemy.maxHealth = fox.LifeHealth;
             fox.enemy.moveSpeed = MoveSpeed;
             root.AddComponent<ObliqueActor>().CreatureHeight = Height;
-            root.AddComponent<FoxAnimation>().Initialize(skin, fox.enemy, arena);
+            var animation = root.AddComponent<FoxAnimation>();
+            animation.Initialize(skin, fox.enemy, arena);
+            fox.Model = animation.Model;
             root.SetActive(true);
             arena.RegisterEnemy(fox.enemy);
             if (arena.Tuning != null) arena.Tuning.ApplyEnemy(fox.enemy);

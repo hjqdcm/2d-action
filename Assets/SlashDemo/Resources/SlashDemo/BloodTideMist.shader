@@ -73,12 +73,21 @@ Shader "SlashDemo/BloodTideMist"
                 }
                 float2 patch = uv * lerp(1, 4, _UseBorderMask);
                 float coarse = Noise(patch * 3.6 + float2(-.35, .18) * _Age);
-                float wisps = Noise(patch * float2(6, 10) + coarse * 1.7 + float2(.46, -.31) * _Age);
-                if (_UseBorderMask <= .5)
+                // Shear the existing noise into flowing folds, keeping both boundary masks fixed.
+                float2 flow = patch + float2(-patch.y, patch.x) * (.32 * coarse);
+                float wisps = Noise(flow * float2(4.5, 17) + coarse * 1.8 + float2(.46, -.31) * _Age);
+                float rim;
+                if (_UseBorderMask > .5)
+                    rim = 4 * edge * (1 - edge);
+                else
+                {
                     edge = 1 - smoothstep(.76 + .15 * coarse, 1, radial);
-                float density = smoothstep(.17, .84, .65 * coarse + .35 * wisps);
-                float3 color = lerp(float3(.18, .012, .035), float3(.58, .08, .12), density);
-                return half4(color, edge * (.18 + density * .54) * _Fade);
+                    rim = smoothstep(.84, .94, radial + .025 * wisps);
+                }
+                float density = smoothstep(.16, .86, .55 * coarse + .45 * wisps);
+                float3 color = lerp(float3(.135, .009, .032), float3(.42, .035, .071), density);
+                color += float3(.19, .040, .038) * rim;
+                return half4(color, edge * (.23 + density * .36 + .08 * rim) * _Fade);
             }
             ENDHLSL
         }

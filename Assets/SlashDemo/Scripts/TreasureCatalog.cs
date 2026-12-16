@@ -35,10 +35,10 @@ namespace SlashDemo
             = new Dictionary<AlchemyEntry, ((AlchemyStat, float)[], TreasureTrigger)>();
         internal static AlchemyEntry ThreeTailPendant { get; } = Treasure(AlchemyQuality.Red, "三尾留影佩",
             $"初阶专属法宝。冲刺后在起点留下一道持续 2 秒的狐影。普攻或重击直接命中狐影 3.2 个场景单位内且无遮挡的敌人时，狐影延迟 0.2 秒朝该位置扑击，造成该次命中 50% 的基础伤害。扑出后冷却 {FoxPendant.Cooldown:0.#} 秒。",
-            TreasureTrigger.FoxAfterimage, $"首次击败{FoxDemon.DisplayName}后固定掉落。");
+            TreasureTrigger.FoxAfterimage, $"每次击败{FoxDemon.DisplayName}后固定掉落。");
         internal static AlchemyEntry BloodSaberPendant { get; } = Treasure(AlchemyQuality.Red, "饮血刀佩",
             $"直接攻击命中敌人时，按实际扣血量的 {BloodSaberLifeSteal * 100:0.#}% 回复气血。自身气血低于 {LowHealthLifeStealThresholdPercent}% 时，吸血提高至 {BloodSaberLowHealthLifeSteal * 100:0.#}%。每次命中四舍五入取整。",
-            TreasureTrigger.None, "首次击败血刀邪修后固定掉落。", (AlchemyStat.LifeSteal, BloodSaberLifeSteal),
+            TreasureTrigger.None, "每次击败血刀邪修后固定掉落。", (AlchemyStat.LifeSteal, BloodSaberLifeSteal),
             (AlchemyStat.LowHealthLifeSteal, BloodSaberLowHealthLifeSteal - BloodSaberLifeSteal));
 
         internal static IReadOnlyList<AlchemyEntry> RandomPool { get; } = Array.AsReadOnly(new[]

@@ -52,8 +52,15 @@ namespace SlashDemo.Editor
         {
             Check(owner.Enemies.Count == (kind == WildernessCreature.Bear ? BearDemon.WildernessCount
                 : kind == WildernessCreature.Snake ? SnakeDemon.WildernessCount : ApeDemon.WildernessCount), "Entry created an incorrect pack size.");
+            var first = owner.Enemies[0].GetComponent<WildernessModel>().SkinRenderer;
             foreach (var enemy in owner.Enemies)
+            {
                 Check(PackKind(enemy) == kind, "Entry created an unexpected creature.");
+                var skin = enemy.GetComponent<WildernessModel>().SkinRenderer;
+                Check(skin.enabled && skin.sharedMesh == first.sharedMesh && skin.sharedMaterial == first.sharedMaterial,
+                    "Wilderness pack does not share mesh and material.");
+                Check(skin == first || skin.bones[0] != first.bones[0], "Each creature needs independent joints.");
+            }
         }
 
         static WildernessCreature PackKind(SlashEnemy enemy) => enemy.rockBear ? WildernessCreature.Bear
@@ -107,7 +114,7 @@ namespace SlashDemo.Editor
                             Check(enemy.Alive && !enemy.rockBear && enemy.GetComponent<BearCombat>() == null, "Snake uses bear combat.");
                             Check(enemy.GetComponent<Rigidbody2D>().bodyType == RigidbodyType2D.Kinematic, "Snake can be pushed.");
                             Check(enemy.GetComponent<SnakeDemon>().Navigation.Walkable(initial[i]), "Snake overlaps the boundary.");
-                            Check(enemy.transform.Find("Visual/Jade snake skin").GetComponent<SpriteRenderer>().sprite != null, "Missing snake sprite.");
+                            Check(enemy.GetComponent<SnakeAnimation>().SkinRenderer.sharedMesh != null, "Missing snake mesh.");
                         }
                         Check(Mathf.Abs(initial[0].y-initial[2].y)<.001f && Mathf.Abs(initial[1].x-initial[0].x-initial[2].x+initial[1].x)<.001f,
                             "Pack formation changed.");

@@ -19,7 +19,6 @@ namespace SlashDemo.Editor
         static double nextLive;
         static float liveMinBlend = 1;
         static readonly Vector2[] liveMin = new Vector2[4], liveMax = new Vector2[4];
-        static readonly Vector2[] Feet = { new Vector2(.105f,.185f), new Vector2(.4f,.22f), new Vector2(.6f,.085f), new Vector2(.905f,.16f) };
 
         static void CaptureLiveWalking()
         {
@@ -29,7 +28,8 @@ namespace SlashDemo.Editor
             if (liveFrames > 2) liveMinBlend = Mathf.Min(liveMinBlend, gait.Blend);
             for (int leg = 0; leg < 4; leg++)
             {
-                var p = (Vector2)gait.PawPosition(leg);
+                var paw = gait.PawPosition(leg);
+                var p = new Vector2(paw.z, paw.y);
                 if (liveFrames == 0) liveMin[leg] = liveMax[leg] = p;
                 else { liveMin[leg] = Vector2.Min(liveMin[leg], p); liveMax[leg] = Vector2.Max(liveMax[leg], p); }
             }
@@ -47,87 +47,7 @@ namespace SlashDemo.Editor
             liveFrames++;
         }
 
-        static void ValidateWalking()
-        {
-            var gait = bear.GetComponent<BearWalkMesh>();
-            Check(gait != null && gait.WalkingRenderer.enabled, "Missing four paw walking mesh.");
-            Check(!ShaderUtil.ShaderHasError(gait.WalkingRenderer.sharedMaterial.shader), "Bear skin shader failed.");
-            var skin = bear.transform.Find("Visual/Rock bear skin").GetComponent<SpriteRenderer>();
-            var originalUV = gait.DeformedMesh.uv;
-            gait.Advance(Vector2.zero, 1, false); gait.Refresh();
-            var rest = gait.DeformedMesh.vertices;
-            Check(rest.Length == 36 && gait.DeformedMesh.subMeshCount == 9, "Expected five rigid cutouts and four joint covers.");
-            bool[] moved = new bool[4], lifted = new bool[4];
-            var restFeet = new Vector3[4];
-            for (int leg = 0; leg < 4; leg++) restFeet[leg] = gait.PawPosition(leg);
-            var cameraPosition = arena.WorldCamera.transform.position;
-            float zoom = arena.WorldCamera.orthographicSize;
-            arena.WorldCamera.orthographicSize = 2.5f;
-            arena.WorldCamera.transform.position = (Vector3)bear.transform.position + arena.View.Up * 1.2f
-                - ObliqueProjection.Forward(arena.View.elevation) * 20;
-            Directory.CreateDirectory("Verification/Artifacts/BearWalk");
-            try
-            {
-                for (int frame = 0; frame < 16; frame++)
-                {
-                    gait.Advance(Vector2.down * (BearWalkMesh.CycleDistance * arena.View.characterScale / 16), .08f, true);
-                    gait.Refresh();
-                    var pose = gait.DeformedMesh.vertices;
-                    // All six pair distances on every quad must remain invariant.
-                    // This excludes shear, squashing and any texture stretching.
-                    for (int part = 0; part < 9; part++)
-                        for (int a = 0; a < 4; a++) for (int b = a + 1; b < 4; b++)
-                        {
-                            int i = part * 4 + a, j = part * 4 + b;
-                            Check(Mathf.Abs(Vector3.Distance(pose[i], pose[j]) - Vector3.Distance(rest[i], rest[j])) < .00001f,
-                                "Rigid claw/armor cutout changed shape at frame " + frame);
-                        }
-                    for (int leg = 0; leg < 4; leg++)
-                    {
-                        Vector3 delta = gait.PawPosition(leg) - restFeet[leg];
-                        moved[leg] |= delta.magnitude > .045f;
-                        lifted[leg] |= delta.y > .04f;
-                    }
-                    var image = ManorOcclusionValidation.Capture(arena.WorldCamera);
-                    File.WriteAllBytes("Verification/Artifacts/BearWalk/frame-" + frame.ToString("D2") + ".png", image.EncodeToPNG());
-                    UnityEngine.Object.Destroy(image);
-                }
-                for (int leg = 0; leg < 4; leg++) Check(moved[leg] && lifted[leg], "Paw " + leg + " did not swing and lift.");
-                var beforeFreeze = gait.DeformedMesh.vertices;
-                float phase = gait.Phase;
-                gait.Advance(Vector2.one, 0, true); gait.Refresh();
-                var frozen = gait.DeformedMesh.vertices;
-                Check(gait.Phase == phase, "Frozen time advanced gait phase.");
-                for (int i = 0; i < beforeFreeze.Length; i++)
-                    Check((beforeFreeze[i] - frozen[i]).sqrMagnitude < .0000001f, "Frozen gait changed pose.");
-                gait.Advance(Vector2.zero, 1, false); gait.Refresh();
-                Check(gait.Blend == 0, "Stopping did not settle the paws.");
-                var settled = gait.DeformedMesh.vertices;
-                var currentUV = gait.DeformedMesh.uv;
-                for (int i = 0; i < rest.Length; i++)
-                {
-                    Check((rest[i] - settled[i]).sqrMagnitude < .0000001f, "Stopping did not restore standing pose.");
-                    Check(originalUV[i] == currentUV[i], "Gait changed texture coordinates.");
-                }
-                skin.flipX = !skin.flipX; gait.Refresh();
-                // 200 FPS rendering with 50 Hz physics: three zero-distance frames per tick.
-                for (int frame = 0; frame < 200; frame++)
-                    gait.Advance(frame % 4 == 0 ? Vector2.down * .033f : Vector2.zero, .005f, true);
-                Check(gait.Blend > .9f, "High frame rate faded out the paw motion.");
-                gait.Advance(Vector2.zero, 1, false); gait.Refresh();
-                var flipped = gait.DeformedMesh.vertices;
-                for (int i = 0; i < rest.Length; i++)
-                    Check(Mathf.Abs(flipped[i].x + rest[i].x) < .00001f && Mathf.Abs(flipped[i].y - rest[i].y) < .00001f,
-                        "Turning did not mirror all four paws.");
-                skin.flipX = !skin.flipX; gait.Refresh();
-                Debug.Log("BEAR_WALK_PASS: five rigid pieces preserve all pair distances through the full cycle; four paws swing/lift; fixed UVs, stop, freeze, mirroring, high FPS and shader.");
-            }
-            finally
-            {
-                arena.WorldCamera.transform.position = cameraPosition;
-                arena.WorldCamera.orthographicSize = zoom;
-            }
-        }
+        static void ValidateWalking() => BearJointValidation.Verify(arena, bear);
 
         public static void RunBatch()
         {

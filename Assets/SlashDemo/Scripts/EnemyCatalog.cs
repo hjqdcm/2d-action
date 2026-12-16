@@ -6,7 +6,7 @@ namespace SlashDemo
     sealed class EnemyCodexEntry
     {
         public readonly string Name, Location, PortraitResource, Overview;
-        public readonly AlchemyEntry? FirstClearReward;
+        public readonly AlchemyEntry? GuaranteedDrop;
         public readonly IReadOnlyList<(string Name, string Effect)> Skills;
 
         public EnemyCodexEntry(string name, string location, string portraitResource,
@@ -14,13 +14,13 @@ namespace SlashDemo
             : this(name, location, portraitResource, null, null, skills) { }
 
         public EnemyCodexEntry(string name, string location, string portraitResource, string overview,
-            AlchemyEntry? firstClearReward, params (string Name, string Effect)[] skills)
+            AlchemyEntry? guaranteedDrop, params (string Name, string Effect)[] skills)
         {
             Name = name;
             Location = location;
             PortraitResource = portraitResource;
             Overview = overview;
-            FirstClearReward = firstClearReward;
+            GuaranteedDrop = guaranteedDrop;
             Skills = Array.AsReadOnly(skills);
         }
     }

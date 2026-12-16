@@ -35,6 +35,8 @@ namespace SlashDemo
         float phase, blend, speed, skillBlend, reverseTravel;
         FoxSkillPose skillPose;
         bool playingSkill;
+        float elapsed;
+        public FoxModel Model { get; private set; }
 
         float Facing => source.flipX ? -1 : 1;
 
@@ -44,6 +46,16 @@ namespace SlashDemo
             enemy = owner;
             arena = world;
             actor = GetComponent<ObliqueActor>();
+            try
+            {
+                Model = new FoxModel(transform, world.View, source.sprite.texture);
+                if (world.Player != null) Face(world.Player.transform.position - transform.position);
+                return;
+            }
+            catch (System.InvalidOperationException error)
+            {
+                Debug.LogWarning(error.Message + ". Using painted fox animation.");
+            }
 
             var art = new GameObject("Fox gait mesh");
             art.transform.SetParent(source.transform, false);
@@ -284,6 +296,13 @@ namespace SlashDemo
                     direction = Vector2.Lerp(direction, displacement / distance, motionBlend);
                     phase = Mathf.Repeat(phase + distance / (CycleDistance * arena.View.characterScale), 1);
                 }
+                if (Model != null)
+                {
+                    elapsed += dt;
+                    if (moving && !playingSkill) Model.Face(direction);
+                    Model.Pose(elapsed, phase, blend * (1 - skillBlend), skillPose, Model.DeathProgress);
+                    return;
+                }
                 if (chasing) UpdateWalkFacing(moving ? displacement : Vector2.zero, dt);
                 else reverseTravel = 0;
                 if (blend > 0 || skillBlend > 0) Pose();
@@ -309,6 +328,7 @@ namespace SlashDemo
 
         internal void Face(Vector2 aim)
         {
+            if (Model != null) { Model.Face(aim); direction = aim; return; }
             reverseTravel = 0;
             if (Mathf.Abs(aim.x) > .12f) source.flipX = aim.x < 0;
         }
@@ -322,6 +342,7 @@ namespace SlashDemo
 
         internal void ClearSkillPose()
         {
+            if (Model != null) Model.Rebirth = 0;
             if (playingSkill) actor.SetPose(Vector2.zero, 0, 0);
             skillPose = default;
             playingSkill = false;
@@ -353,6 +374,7 @@ namespace SlashDemo
 
         void RefreshRenderer()
         {
+            if (Model != null) { Model.Renderer.enabled = source.enabled; return; }
             skin.transform.localScale = new Vector3(source.flipX ? -1 : 1, 1, 1);
             Color tint = source.color;
             tint.a *= 1 - skillPose.Fade;
@@ -374,12 +396,14 @@ namespace SlashDemo
 
         void OnDisable()
         {
+            if (Model != null) Model.Renderer.enabled = false;
             if (source != null) source.forceRenderingOff = false;
             if (skin != null) skin.enabled = false;
         }
 
         void OnDestroy()
         {
+            Model?.Dispose();
             if (mesh != null) Destroy(mesh);
             if (material != null) Destroy(material);
         }

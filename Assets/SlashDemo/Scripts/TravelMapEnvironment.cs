@@ -169,6 +169,8 @@ namespace SlashDemo
         Material material;
         EdgeCollider2D combatGate;
         Vector2[] boundary, combatBoundary;
+        // Only static wilderness packs share a grid. Gated arenas rebuild their own paths.
+        internal WildernessNavigation.Grid PackGrid { get; set; }
         public TravelMapDefinition Definition { get; private set; }
         public BoxCollider2D ReservedExit { get; private set; }
         public IReadOnlyList<Vector2> WalkableBoundary => combatGate != null && combatGate.enabled ? combatBoundary : boundary;

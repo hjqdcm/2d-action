@@ -15,6 +15,7 @@ namespace SlashDemo
         string error;
         readonly Queue<AlchemyEntry[]> lootChoices = new Queue<AlchemyEntry[]>();
         WildernessEncounter wildernessEncounter;
+        bool requestedWildernessAssets;
         AscensionChallenge ascension;
         TribulationChallenge tribulation;
         Transform tribulationMarker;
@@ -154,6 +155,15 @@ namespace SlashDemo
             error = null;
             IsSelectionOpen = true;
             PauseForModal();
+            // The first pack is rolled only on entry. Warm the possible meshes while the
+            // player is choosing a route, without advancing encounter or random state.
+            if (!requestedWildernessAssets && CanSelectDestination(TravelDestination.Wilderness))
+            {
+                requestedWildernessAssets = true;
+                Resources.LoadAsync<Texture2D>(TravelMaps.Get(TravelDestination.Wilderness).resource);
+                foreach (WildernessCreature kind in System.Enum.GetValues(typeof(WildernessCreature)))
+                    Resources.LoadAsync<Mesh>("SlashDemo/" + kind + "Skin");
+            }
         }
 
         void LateUpdate()
@@ -377,13 +387,13 @@ namespace SlashDemo
             }
         }
 
-        void AwardBossVictory(AlchemyEntry firstClearTreasure)
+        void AwardBossVictory(AlchemyEntry treasure)
         {
             if (!arena.Player.IsAlive || arena.Defeated) return;
             LootSpiritStones = CreditSpiritStones(BossVictorySpiritStones);
-            if (IsLootChoiceOpen || arena.Resources.Treasures.ContainsKey(firstClearTreasure)) return;
+            if (IsLootChoiceOpen) return;
 
-            lootChoices.Enqueue(new[] { firstClearTreasure });
+            lootChoices.Enqueue(new[] { treasure });
             PauseForModal();
         }
 
@@ -523,14 +533,11 @@ namespace SlashDemo
             TravelMapEnvironment map = null;
             SectPlazaVisit plaza = null;
             AscensionChallenge nextChallenge = null;
-            Texture2D finalBossArt = null;
             Texture2D foxArt = null;
             const EvilCultivatorBoss.Style finalBossStyle = EvilCultivatorBoss.Style.BloodSaber;
             try
             {
                 if (destination == TravelDestination.AscensionPlatform) nextChallenge = new AscensionChallenge();
-                if (destination == TravelDestination.FinalBattle)
-                    finalBossArt = EvilCultivatorBoss.LoadArt(finalBossStyle);
                 if (destination == TravelDestination.HiddenCavern) foxArt = FoxDemon.LoadArt();
                 if (destination == TravelDestination.SectPlaza) plaza = SectPlazaVisit.Roll(arena);
                 map = TravelMapEnvironment.Build(manor.parent, TravelMaps.Get(destination));
@@ -575,7 +582,7 @@ namespace SlashDemo
                 (wildernessEncounter ??= new WildernessEncounter()).SpawnPack(arena, map);
             if (destination == TravelDestination.HiddenCavern) FoxDemon.Spawn(arena, map, foxArt);
             if (destination == TravelDestination.FinalBattle)
-                EvilCultivatorBoss.Spawn(arena, map, finalBossStyle, finalBossArt);
+                EvilCultivatorBoss.Spawn(arena, map, finalBossStyle);
             if (destination == TravelDestination.HealingLodge) PlaceTreatmentMarker(map);
             if (destination == TravelDestination.Tribulation)
             {

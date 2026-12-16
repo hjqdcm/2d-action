@@ -76,7 +76,7 @@ namespace SlashDemo
             navigation = groundNavigation;
             animationMesh = GetComponent<FoxAnimation>();
             var sprite = transform.Find("Visual/Fox skin").GetComponent<SpriteRenderer>().sprite;
-            effects = new FoxSkillEffects(world, transform, sprite);
+            effects = new FoxSkillEffects(world, transform, sprite, fox.Model);
             nextCast = Time.time + 1.1f;
             return this;
         }
@@ -171,7 +171,8 @@ namespace SlashDemo
                 case State.ChangingLife:
                     float rebirth = Mathf.Clamp01(age / LifeChangeDuration);
                     float lift = Mathf.Sin(rebirth * Mathf.PI);
-                    actor.SetPose(Vector2.zero, lift * .36f, 0);
+                    if (fox.Model != null) fox.Model.Rebirth = lift;
+                    else actor.SetPose(Vector2.zero, lift * .36f, 0);
                     effects.Reform(body.position, rebirth, FoxDemon.TotalLives - fox.Life + 1);
                     TickRebirthRing(player, previousAge);
                     if (!arena.Player.IsAlive) { Stop(); break; }

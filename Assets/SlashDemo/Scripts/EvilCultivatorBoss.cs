@@ -412,6 +412,9 @@ namespace SlashDemo
         readonly Collider2D[] landingOverlap = new Collider2D[1];
         SpriteRenderer skin;
         HeroWalkMesh walk;
+        public BloodSaberModel Model { get; private set; }
+        Vector3 WeaponTip => Model != null ? Model.Tip : walk.PaintedCastWorldPoint(CurrentWeapon.Tip);
+        Vector3 WeaponGrip => Model != null ? Model.Grip : walk.PaintedCastWorldPoint(CurrentWeapon.Gesture.Grip);
         Sprite[] frames;
         Skill skill;
         AttackMotion lastMotion;
@@ -447,7 +450,7 @@ namespace SlashDemo
             return texture;
         }
 
-        internal static void Spawn(SlashArena arena, TravelMapEnvironment map, Style style, Texture2D texture)
+        internal static void Spawn(SlashArena arena, TravelMapEnvironment map, Style style)
         {
             bool usesBell = style == Style.SoulBell;
             var go = new GameObject(usesBell ? "摄魂铃邪修" : "血刀邪修");
@@ -465,21 +468,30 @@ namespace SlashDemo
             var visual = new GameObject("Visual").transform;
             visual.SetParent(go.transform, false);
             DemoArt.Shape("Shadow", visual, "Disk", Vector2.zero, Vector2.one, new Color(0, 0, 0, .32f));
-            boss.skin = new GameObject("Boss art").AddComponent<SpriteRenderer>();
-            boss.skin.transform.SetParent(visual, false);
-            boss.skin.transform.localScale = Vector3.one * Height;
-            boss.skin.sharedMaterial = DemoArt.Material;
-            boss.frames = CreateFacingSprites(texture);
-            boss.skin.sprite = boss.frames[0];
-            boss.walk = boss.skin.gameObject.AddComponent<HeroWalkMesh>();
-            boss.walk.Initialize(boss.skin, boss.WalkRig(0), boss.CurrentWeapon.Gesture, fitStance: false);
-            // Fit the painted layers while the map is loading, before they can hitch a turn.
             if (!usesBell)
             {
-                for (int facing = 1; facing <= SaberFeet.Length; facing++)
+                try { boss.Model = new BloodSaberModel(go.transform, arena.View); }
+                catch (InvalidOperationException error) { Debug.LogWarning(error.Message + ". Using directional art."); }
+            }
+            if (boss.Model == null)
+            {
+                var texture = LoadArt(style);
+                boss.skin = new GameObject("Boss art").AddComponent<SpriteRenderer>();
+                boss.skin.transform.SetParent(visual, false);
+                boss.skin.transform.localScale = Vector3.one * Height;
+                boss.skin.sharedMaterial = DemoArt.Material;
+                boss.frames = CreateFacingSprites(texture);
+                boss.skin.sprite = boss.frames[0];
+                boss.walk = boss.skin.gameObject.AddComponent<HeroWalkMesh>();
+                boss.walk.Initialize(boss.skin, boss.WalkRig(0), boss.CurrentWeapon.Gesture, fitStance: false);
+                // Fit the painted layers while the map is loading, before they can hitch a turn.
+                if (!usesBell)
                 {
-                    boss.SetFacing(facing % SaberFeet.Length);
-                    boss.walk.Refresh();
+                    for (int facing = 1; facing <= SaberFeet.Length; facing++)
+                    {
+                        boss.SetFacing(facing % SaberFeet.Length);
+                        boss.walk.Refresh();
+                    }
                 }
             }
             if (boss.ShowsWorldHealth)
@@ -525,7 +537,7 @@ namespace SlashDemo
             previousGround = body.position;
             foreach (var line in warningLines)
                 DemoArt.StyleAttackWarning(line, .055f);
-            skillEffects = new FinalBossSkillEffects(world, transform, UsesBell);
+            skillEffects = new FinalBossSkillEffects(world, transform, UsesBell, Model);
             if (!UsesBell)
             {
                 cooldowns[BloodDaggerSlot] = BloodMistOpeningDelay;
@@ -570,7 +582,8 @@ namespace SlashDemo
                     SetFacing(pendingSaberFacing);
                     pendingSaberFacing = -1;
                 }
-                if (phase != Phase.Pursuit)
+                if (Model != null) Model.Advance(dt, travel, phase == Phase.Pursuit);
+                else if (phase != Phase.Pursuit)
                 {
                     float stance = phase == Phase.Recovery
                         ? 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(recovery * .65f, recovery, age)) : 1;
@@ -585,6 +598,7 @@ namespace SlashDemo
                     Vector2 delta = (Vector2)player.transform.position - ground;
                     if (!UsesBell && TryBeginBloodMist(player, delta)) break;
                     if (TryBeginAttack(delta)) break;
+                    if (Model != null) break;
                     walk.Advance(travel, dt, false, arena.View);
                     actor.SetPose(Vector2.zero, walk.Bob, 0);
                     break;
@@ -603,10 +617,19 @@ namespace SlashDemo
                         else
                         {
                             float follow = Mathf.SmoothStep(0, 1, age / lastMotion.FollowTime);
-                            float hold = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.04f, recovery, age));
+                            float settleStart = Model != null ? lastMotion.FollowTime * .72f : .04f;
+                            float hold = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(settleStart, recovery, age));
                             if (skill.Waves[0].Impact == ImpactStyle.BloodFrenzy) ApplyBloodFrenzyPose(hold);
                             else if (skill.Waves[0].Impact == ImpactStyle.BloodDagger) ApplyBloodDaggerPose(1, hold, follow);
                             else if (skill.Waves[0].Impact == ImpactStyle.FlyingCrescents) ApplyFlyingBlades(1, follow, hold);
+                            else if (Model != null)
+                            {
+                                // Carry the downward momentum past the damage frame, then lift out of the crouch.
+                                float t = 1 - Mathf.Clamp01(age / lastMotion.FollowTime);
+                                float finish = 1 - t * t * t;
+                                Model.Pose(BloodSaberModel.Action.Cut, hold, Mathf.Lerp(SaberFinishAngle, -56, finish), finish);
+                                if (age < lastMotion.FollowTime * .55f) skillEffects.TrackSaberTip(WeaponTip);
+                            }
                             else ApplySaberPose(Mathf.Lerp(SaberFinishAngle, -54, follow), hold);
                         }
                     }
@@ -614,11 +637,12 @@ namespace SlashDemo
                     else BlendPose(lastMotion.Follow, default, Mathf.InverseLerp(lastMotion.FollowTime, recovery, age));
                     if (age >= recovery)
                     {
-                        if (!UsesBell) walk.EndSaberPlant();
+                        if (!UsesBell) walk?.EndSaberPlant();
                         phase = Phase.Pursuit;
                     }
                     break;
             }
+            if (!UsesBell) skillEffects.DrawSaberTrail();
         }
 
         internal void FixedTick(float dt)
@@ -632,13 +656,17 @@ namespace SlashDemo
             if (constrained.sqrMagnitude >= .0001f) Face(constrained, true);
         }
 
-        void Face(Vector2 direction, bool hysteresis) =>
+        void Face(Vector2 direction, bool hysteresis)
+        {
+            Model?.Face(direction);
             SetFacing(HeroFacingMath.Direction(direction, hysteresis ? facingIndex : -1, arena.View.elevation));
+        }
 
         void SetFacing(int index)
         {
             if (index == facingIndex) return;
             facingIndex = index;
+            if (Model != null) return;
             skin.sprite = frames[index];
             walk.SetPaintedRig(WalkRig(index), CurrentWeapon.Gesture);
             walk.SetProfileLeg(index == 2 ? (UsesBell ? BellEastLeg : SaberEastLeg)
@@ -649,6 +677,7 @@ namespace SlashDemo
 
         void UpdateSaberBodyPose()
         {
+            if (Model != null) return;
             float breath = Mathf.Sin(saberBreathPhase);
             Vector3 pose = new Vector3(breath * .003f, breath * .008f, breath * .65f);
             float brace = 0;
@@ -756,10 +785,9 @@ namespace SlashDemo
                 skillEffects.EndCharge();
                 return;
             }
-            var weapon = CurrentWeapon;
-            Vector3 tip = walk.PaintedCastWorldPoint(weapon.Tip);
+            Vector3 tip = WeaponTip;
             if (bloodFrenzy || UsesBell || age < releaseStart)
-                skillEffects.Charge(walk.PaintedCastWorldPoint(weapon.Gesture.Grip), tip, Mathf.Clamp01(age / windup));
+                skillEffects.Charge(WeaponGrip, tip, Mathf.Clamp01(age / windup));
             else
             {
                 skillEffects.EndCharge();
@@ -806,7 +834,8 @@ namespace SlashDemo
             float load = Mathf.SmoothStep(0, 1, windupProgress * SaberAnimationSpeed);
             if (motion.SweepDirection != 0)
             {
-                ApplyHorizontalCut(.5f * release * release, 0, load);
+                float draw = Model != null ? Mathf.SmoothStep(0, 1, windupProgress / .88f) : load;
+                ApplyHorizontalCut(.5f * release * release, 0, draw);
                 return;
             }
             float hold = Mathf.SmoothStep(0, 1, load / .35f);
@@ -814,6 +843,14 @@ namespace SlashDemo
             {
                 float draw = Mathf.SmoothStep(0, 1, windupProgress / .80f);
                 ApplyFlyingBlades(release, 0, draw);
+                return;
+            }
+            if (Model != null)
+            {
+                float ready = Mathf.SmoothStep(0, 1, windupProgress / .92f);
+                float acceleration = release * release * (1.58f - .58f * release);
+                float elevation = Mathf.Lerp(Mathf.Lerp(-27, 57, ready), SaberFinishAngle, acceleration);
+                ApplySaberPose(elevation, Mathf.SmoothStep(0, 1, windupProgress / .74f));
                 return;
             }
             ApplySaberPose(Mathf.Lerp(Mathf.Lerp(-60, SaberReadyAngle, load), SaberFinishAngle,
@@ -825,18 +862,18 @@ namespace SlashDemo
             float swingTime = Mathf.Min(recovery * .60f, windup - AttackReleaseStart(lastMotion));
             float remainingSwing = 1 - Mathf.Clamp01(age / swingTime);
             float sweep = 1 - .5f * remainingSwing * remainingSwing;
-            float settleStart = IsBloodMistSlash ? swingTime : swingTime * .65f;
+            float settleStart = IsBloodMistSlash || Model != null ? swingTime : swingTime * .65f;
             float settle = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(settleStart, recovery, age));
             ApplyHorizontalCut(sweep, settle, 1 - settle);
             if (age <= swingTime)
             {
-                var weapon = CurrentWeapon;
-                skillEffects.TrackSaberTip(walk.PaintedCastWorldPoint(weapon.Tip));
+                skillEffects.TrackSaberTip(WeaponTip);
             }
         }
 
         void ApplyBloodFrenzyPose(float blend)
         {
+            if (Model != null) { Model.Pose(BloodSaberModel.Action.Frenzy, blend); return; }
             var arm = CurrentWeapon.Gesture.SaberArm.Value;
             Vector2 axis = DemoArt.Direction(BloodFrenzyReadyAngle);
             axis.x *= arm.Side;
@@ -846,6 +883,11 @@ namespace SlashDemo
 
         Vector3 ApplyBloodDaggerPose(float release, float hold, float follow = 0)
         {
+            if (Model != null)
+            {
+                Model.Pose(BloodSaberModel.Action.Dagger, hold, release, follow);
+                return Model.Palm;
+            }
             var arm = CurrentWeapon.Gesture.SaberArm.Value;
             Vector2 axis = ObliqueProjection.ProjectGround(castAim, arena.View.elevation).normalized;
             Vector2 ready = arm.Support.Shoulder + new Vector2(arm.Support.Side * .045f, -.085f);
@@ -861,6 +903,7 @@ namespace SlashDemo
             float sweepDirection = Mathf.Sign(sweepAngles.y - sweepAngles.x);
             float overshoot = IsBloodMistSlash ? 0 : sweepDirection * SaberSweepFollowAngle * settle;
             float angle = Mathf.Lerp(sweepAngles.x, sweepAngles.y, sweep) + overshoot;
+            if (Model != null) { Model.Pose(BloodSaberModel.Action.Sweep, hold, angle, settle); return; }
             float armAngle = Mathf.Lerp(sweepAngles.x, sweepAngles.y, Mathf.Clamp01(sweep * 1.35f)) + overshoot;
             float extension = Mathf.Lerp(Mathf.SmoothStep(0, 1, sweep * 2), .35f, settle);
             Vector2 bladeHeading = DemoArt.Direction(angle);
@@ -883,6 +926,7 @@ namespace SlashDemo
 
         void ApplyFlyingBlades(float release, float follow, float hold)
         {
+            if (Model != null) { Model.Pose(BloodSaberModel.Action.Cast, hold, FlyingBladeExtension(release), follow); return; }
             var arm = CurrentWeapon.Gesture.SaberArm.Value;
             float side = FlyingBladeSide;
             Vector2 shoulders = (arm.Shoulder + arm.Support.Shoulder) * .5f;
@@ -898,6 +942,16 @@ namespace SlashDemo
 
         void ApplyGroundStab(float drive, float hold)
         {
+            if (Model != null)
+            {
+                bool transition = phase == Phase.Windup && CurrentWave.Impact == ImpactStyle.ArenaMistTransition;
+                if (transition)
+                    hold = Mathf.SmoothStep(0, 1, age / ArenaMistPoseBlendTime);
+                // The hands stay fixed at contact while the torso absorbs the impact.
+                float compression = phase == Phase.Recovery && age < .10f ? Mathf.Sin(Mathf.PI * age / .10f) : 0;
+                Model.Pose(BloodSaberModel.Action.Plant, hold, drive, compression, transition);
+                return;
+            }
             var arm = CurrentWeapon.Gesture.SaberArm.Value;
             float forward = SaberFacingX;
             Vector2 axis = new Vector2(Mathf.Lerp(arm.Side * .19f, .32f * Mathf.Sign(forward), Mathf.Abs(forward)), -1).normalized;
@@ -922,6 +976,7 @@ namespace SlashDemo
 
         void ApplySaberPose(float angle, float hold)
         {
+            if (Model != null) { Model.Pose(BloodSaberModel.Action.Cut, hold, angle); return; }
             var arm = CurrentWeapon.Gesture.SaberArm.Value;
             Vector2 direction = DemoArt.Direction(angle);
             float forward = Mathf.Abs(castAim.x) > .3f ? Mathf.Sign(castAim.x) : CurrentWeapon.Side;
@@ -966,7 +1021,7 @@ namespace SlashDemo
             if (!TryBloodMistLanding(player, out Vector2 landing))
             {
                 warning.gameObject.SetActive(false);
-                walk.EndSaberPlant();
+                walk?.EndSaberPlant();
                 phase = Phase.Pursuit;
                 return;
             }
@@ -975,12 +1030,12 @@ namespace SlashDemo
             body.position = landing;
             transform.position = landing;
             origin = previousGround = landing;
-            walk.ResetWalk();
-            walk.BeginSaberPlant();
+            walk?.ResetWalk();
+            walk?.BeginSaberPlant();
             navigation.InvalidateRoute();
             actor.SetPose(Vector2.zero, 0, 0);
             Vector2 playerPosition = player.transform.position;
-            skillEffects.BloodMist(landing, (playerPosition - landing).normalized * .6f);
+            skillEffects.BloodMist(landing, (playerPosition - landing).normalized, arriving: true);
             BeginWave(playerPosition, BloodMistSlashWindup);
         }
 
@@ -1008,6 +1063,7 @@ namespace SlashDemo
 
         void SetBloodMistOpacity(float opacity)
         {
+            if (Model != null) { Model.SetOpacity(opacity); return; }
             Color color = skin.color;
             color.a = opacity;
             skin.color = color;
@@ -1051,8 +1107,8 @@ namespace SlashDemo
             zoneLengthScale = candidate.Waves[0].Impact == ImpactStyle.FlyingCrescents ? FlyingBladeLengthScale() : 1;
             body.linearVelocity = Vector2.zero;
             if (UsesBell) walk.ResetWalk();
-            else walk.BeginSaberPlant();
-            actor.SetPose(Vector2.zero, walk.Bob, 0);
+            else walk?.BeginSaberPlant();
+            actor.SetPose(Vector2.zero, walk?.Bob ?? 0, 0);
         }
 
         float FlyingBladeLengthScale()
@@ -1079,7 +1135,8 @@ namespace SlashDemo
                 saberTurnDelay = 0;
                 if (wave.Impact != ImpactStyle.ArenaMistTransition)
                 {
-                    bool midStride = !UsesBell && walk.HasSaberStride;
+                    Model?.Face(castAim);
+                    bool midStride = !UsesBell && Model == null && walk.HasSaberStride;
                     int facing = HeroFacingMath.Direction(castAim, midStride ? facingIndex : -1, arena.View.elevation);
                     if (midStride && facing != facingIndex)
                     {
@@ -1148,8 +1205,7 @@ namespace SlashDemo
             }
             bool flyingCrescents = wave.Impact == ImpactStyle.FlyingCrescents;
             Vector3 launch = flyingCrescents
-                ? Vector3.Lerp(walk.PaintedCastWorldPoint(CurrentWeapon.Gesture.Grip),
-                    walk.PaintedCastWorldPoint(CurrentWeapon.Tip), .55f)
+                ? Model?.EdgePoint(.66f) ?? Vector3.Lerp(WeaponGrip, WeaponTip, .55f)
                 : Vector3.zero;
             foreach (var zone in wave.Zones)
             {
@@ -1235,6 +1291,7 @@ namespace SlashDemo
         void SetBloodFrenzy(float remaining)
         {
             bloodFrenzyRemaining = remaining;
+            Model?.SetFrenzy(remaining > 0);
             walk?.SetSaberBladeGlow(remaining > 0);
         }
 
@@ -1255,7 +1312,8 @@ namespace SlashDemo
             {
                 if (phase == Phase.BloodMist) SetBloodMistOpacity(1);
                 skillEffects.EndCharge();
-                walk.CaptureSaberPose();
+                Model?.CaptureTransition();
+                walk?.CaptureSaberPose();
                 PrepareAttack(ArenaMistTransition, enemy.attackRange);
                 BeginWave(player.transform.position);
             }
@@ -1419,10 +1477,11 @@ namespace SlashDemo
             pendingSaberFacing = -1;
             saberActionPose = Vector3.zero;
             saberActionBend = 0;
-            walk.ResetWalk();
-            walk.SetSaberPoseBlend(1);
-            walk.SetSaberBodyPose(Vector2.zero, 0);
-            walk.SetPaintedCastPose(Vector2.zero, Vector2.zero, 0);
+            walk?.ResetWalk();
+            Model?.Reset();
+            walk?.SetSaberPoseBlend(1);
+            walk?.SetSaberBodyPose(Vector2.zero, 0);
+            walk?.SetPaintedCastPose(Vector2.zero, Vector2.zero, 0);
             warning.gameObject.SetActive(false);
             skillEffects?.Clear();
             actor.SetPose(Vector2.zero, 0, 0);
@@ -1448,6 +1507,7 @@ namespace SlashDemo
 
         void OnDestroy()
         {
+            Model?.Dispose();
             skillEffects?.Dispose();
             arenaMist?.Dispose();
             if (frames == null) return;

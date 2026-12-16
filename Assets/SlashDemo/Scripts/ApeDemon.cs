@@ -10,11 +10,6 @@ namespace SlashDemo
         public const float RangeScale = BearDemon.RangeScale * .82f, WindupScale = 1.12f;
         public WildernessNavigation Navigation { get; private set; }
         public int FormationSlot { get; private set; }
-        Sprite art;
-        SpriteRenderer skin;
-        SlashArena arena;
-        SlashEnemy enemy;
-        ApeCombat combat;
 
         public static void SpawnPack(SlashArena arena, TravelMapEnvironment map)
         {
@@ -33,15 +28,11 @@ namespace SlashDemo
             go.transform.SetParent(map.transform, false); go.transform.position = position;
             var body = DemoArt.Body(go, Radius, 5);
             body.bodyType = RigidbodyType2D.Kinematic; body.useFullKinematicContacts = true;
-            var ape = go.AddComponent<ApeDemon>(); ape.arena = arena; ape.FormationSlot = slot;
+            var ape = go.AddComponent<ApeDemon>(); ape.FormationSlot = slot;
             ape.Navigation = go.AddComponent<WildernessNavigation>(); ape.Navigation.Initialize(map, body, Radius);
             var visual = new GameObject("Visual").transform; visual.SetParent(go.transform, false);
             DemoArt.Shape("Shadow", visual, "Disk", Vector2.zero, Vector2.one, new Color(0, 0, 0, .32f));
-            ape.art = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(.5f, .065f),
-                texture.height / Height, 0, SpriteMeshType.FullRect);
-            ape.skin = new GameObject("Mountain ape skin").AddComponent<SpriteRenderer>();
-            ape.skin.transform.SetParent(visual, false); ape.skin.sprite = ape.art; ape.skin.sharedMaterial = DemoArt.Material;
-            go.AddComponent<ApeAnimation>().Initialize(ape.skin, arena);
+            go.AddComponent<ApeAnimation>().Initialize(WildernessCreature.Ape, arena.View, texture, arena);
             DemoArt.Shape("HealthBack", go.transform, "Square", Vector2.zero, Vector2.one, new Color(.035f, .055f, .065f), 500);
             DemoArt.Shape("HealthFill", go.transform, "Square", Vector2.zero, Vector2.one, DemoArt.Red, 501);
             var warning = new GameObject("AttackWarning").transform; warning.SetParent(go.transform, false);
@@ -53,20 +44,10 @@ namespace SlashDemo
             var enemy = go.AddComponent<SlashEnemy>();
             enemy.maxHealth = BaseHealth; enemy.damage = BaseDamage; enemy.moveSpeed = arena.Player.moveSpeed * MoveSpeedScale;
             enemy.windupTime = .58f * WindupScale; enemy.attackRange = 1.15f * RangeScale;
-            ape.enemy = enemy;
             var actor = go.AddComponent<ObliqueActor>(); actor.CreatureHeight = Height; actor.ShadowScale = .85f; actor.Initialize(arena);
-            go.SetActive(true); ape.combat = go.GetComponent<ApeCombat>();
+            go.SetActive(true);
             arena.RegisterEnemy(enemy); if (arena.Tuning != null) arena.Tuning.ApplyEnemy(enemy);
             return enemy;
         }
-
-        void LateUpdate()
-        {
-            if (arena == null || arena.Paused || enemy == null || !enemy.Alive || arena.Player == null) return;
-            float dx = combat != null && !combat.IsChasing ? combat.LockedAim.x
-                : arena.Player.transform.position.x - transform.position.x;
-            if (Mathf.Abs(dx) > .15f) skin.flipX = dx < 0;
-        }
-        void OnDestroy() { if (art != null) Destroy(art); }
     }
 }

@@ -60,13 +60,9 @@ namespace SlashDemo.Editor
             if(claw || charge) lastCaptureClaw=claw;
             if(recovery) claw=lastCaptureClaw;
             nextFrame = EditorApplication.timeSinceStartup + .05;
-            var rigid = enemy.GetComponent<BearWalkMesh>().DeformedMesh.vertices;
-            for (int part = 0; part < 5; part++)
-            {
-                int i = part*4;
-                Check(Mathf.Abs(Vector3.Distance(rigid[i],rigid[i+1])-BearDemon.Height) < .00001f,
-                    "Skill animation stretched the claw image.");
-            }
+            var skin=enemy.GetComponent<BearWalkMesh>().SkinRenderer;
+            foreach(var bone in skin.bones)
+                Check(bone.localScale==Vector3.one,"Skill animation stretched a joint.");
             var camera = arena.WorldCamera; Vector3 old = camera.transform.position; float zoom = camera.orthographicSize;
             camera.orthographicSize = claw ? 3 : 5;
             camera.transform.position = enemy.transform.position + arena.View.Up * 1.1f - ObliqueProjection.Forward(arena.View.elevation)*20;

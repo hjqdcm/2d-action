@@ -204,7 +204,7 @@ namespace SlashDemo
         };
 
         const float VisualScale = 1.1f;
-        const float Height = HeroAppearance.BodyHeight * VisualScale;
+        internal const float Height = HeroAppearance.BodyHeight * VisualScale;
         const float SkillRangeScale = 1.5f;
         const float BodyRadius = .36f, PlayerRadius = .29f;
         const float RecoveryPause = .25f;
@@ -281,6 +281,7 @@ namespace SlashDemo
         Sprite art;
         SpriteRenderer skin;
         HeroWalkMesh walk;
+        public AscensionModel Model { get; private set; }
         AscensionSkillEffects skillEffects;
         Transform warning;
         Rigidbody2D body, playerBody;
@@ -374,15 +375,20 @@ namespace SlashDemo
             var visual = new GameObject("Visual").transform;
             visual.SetParent(go.transform, false);
             DemoArt.Shape("Shadow", visual, "Disk", Vector2.zero, Vector2.one, new Color(0, 0, 0, .32f));
-            cultivator.art = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height),
-                new Vector2(.5f, .013f), texture.height, 0, SpriteMeshType.FullRect);
-            cultivator.skin = new GameObject("Cultivator art").AddComponent<SpriteRenderer>();
-            cultivator.skin.transform.SetParent(visual, false);
-            cultivator.skin.transform.localScale = Vector3.one * Height;
-            cultivator.skin.sprite = cultivator.art;
-            cultivator.skin.sharedMaterial = DemoArt.Material;
-            cultivator.walk = cultivator.skin.gameObject.AddComponent<HeroWalkMesh>();
-            cultivator.walk.Initialize(cultivator.skin, WalkRigs[(int)path], Gestures[(int)path]);
+            try { cultivator.Model = new AscensionModel(go.transform, arena.View, path, texture); }
+            catch (System.InvalidOperationException error)
+            {
+                Debug.LogWarning(error.Message + ". Using painted artwork.");
+                cultivator.art = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height),
+                    new Vector2(.5f, .013f), texture.height, 0, SpriteMeshType.FullRect);
+                cultivator.skin = new GameObject("Cultivator art").AddComponent<SpriteRenderer>();
+                cultivator.skin.transform.SetParent(visual, false);
+                cultivator.skin.transform.localScale = Vector3.one * Height;
+                cultivator.skin.sprite = cultivator.art;
+                cultivator.skin.sharedMaterial = DemoArt.Material;
+                cultivator.walk = cultivator.skin.gameObject.AddComponent<HeroWalkMesh>();
+                cultivator.walk.Initialize(cultivator.skin, WalkRigs[(int)path], Gestures[(int)path]);
+            }
             DemoArt.Shape("HealthBack", go.transform, "Square", Vector2.zero, Vector2.one, new Color(.035f, .055f, .065f), 500);
             DemoArt.Shape("HealthFill", go.transform, "Square", Vector2.zero, Vector2.one, DemoArt.Red, 501);
             var warning = new GameObject("AttackWarning").transform;
@@ -414,7 +420,7 @@ namespace SlashDemo
         internal void InitializeCombat(SlashArena world, ObliqueActor presentation, Transform groundWarning)
         {
             arena = world; actor = presentation; warning = groundWarning;
-            skillEffects = new AscensionSkillEffects(world, transform, skin.transform.parent, CultivationPath, profile.ImpactColor);
+            skillEffects = new AscensionSkillEffects(world, transform, transform.Find("Visual"), CultivationPath, profile.ImpactColor);
             if (CultivationPath == Path.Spell || CultivationPath == Path.Talisman)
                 groundField = new AscensionGroundField(transform.parent, arena.View, CultivationPath == Path.Talisman);
             playerBody = world.Player.GetComponent<Rigidbody2D>();
@@ -472,8 +478,9 @@ namespace SlashDemo
             transform.position = destination;
             previousGround = destination;
             Navigation.InvalidateRoute();
-            walk.ResetWalk();
-            walk.SetPaintedCastPose(Vector2.zero, Vector2.zero, 0);
+            Model?.Reset();
+            walk?.ResetWalk();
+            walk?.SetPaintedCastPose(Vector2.zero, Vector2.zero, 0);
             actor.SetPose(Vector2.zero, 0, 0);
             skillEffects.FlashPassive(from);
             skillEffects.FlashPassive(destination);
@@ -542,7 +549,8 @@ namespace SlashDemo
                     break;
                 case Phase.Prepare:
                     AnimateStep(travel, dt, delta);
-                    default(CastPose).Apply(walk, castMotion.Ready, age / prepareTime);
+                    if (Model != null) Model.Pose(skillIndex, Mathf.SmoothStep(0, 1, age / prepareTime), 0);
+                    else default(CastPose).Apply(walk, castMotion.Ready, age / prepareTime);
                     if (age >= prepareTime) LockAttack();
                     break;
                 case Phase.Windup:
@@ -550,6 +558,7 @@ namespace SlashDemo
                     if (sealPlanned && age >= sealReleaseAge) ReleaseFlankSeal();
                     else if (!sealPlanned && CultivationPath == Path.Talisman && CastingUltimate) PlanFlankSeal();
                     float progress = Mathf.Clamp01(age / castWindup);
+                    Model?.Advance(dt, Vector2.zero, aim);
                     AnimateCast(progress);
                     skillEffects.Charge(dt, progress);
                     if (expandingOutline != null) DrawExpandingOutline(progress);
@@ -562,7 +571,8 @@ namespace SlashDemo
                     float recovery = skillIndex < 0 ? .38f
                         : skillIndex == Ultimate && !IsMeteorCast ? profile.UltimateRecovery : profile.SmallRecovery;
                     AnimateStep(travel, dt, delta);
-                    castMotion.Contact.Apply(walk, default, age / (recovery * .45f));
+                    if (Model != null) Model.Pose(skillIndex, 1 - Mathf.SmoothStep(0, 1, age / (recovery * .45f)), 1, wave, slash: rushSlash);
+                    else castMotion.Contact.Apply(walk, default, age / (recovery * .45f));
                     if (age >= recovery) { phase = Phase.Pursuit; age = 0; }
                     break;
             }
@@ -570,6 +580,14 @@ namespace SlashDemo
 
         void AnimateStep(Vector2 travel, float dt, Vector2 facing)
         {
+            if (Model != null)
+            {
+                bool rushing = phase == Phase.Rush;
+                Model.Advance(dt, travel, facing, rushing);
+                if (rushing) Model.Pose(skillIndex, 1, 1, wave, true, rushSlash);
+                else if (phase == Phase.Pursuit) Model.Pose(-1, 0, 0);
+                return;
+            }
             if (Mathf.Abs(facing.x) > .01f) skin.flipX = facing.x < 0;
             walk.Advance(travel, dt, false, arena.View);
             actor.SetPose(Vector2.zero, walk.Bob, 0);
@@ -692,6 +710,15 @@ namespace SlashDemo
         void AnimateCast(float progress)
         {
             const float Release = .74f;
+            if (Model != null)
+            {
+                float load = Mathf.SmoothStep(0, 1, progress / Release);
+                float hold = wave > 0 || prepareTime > 0 ? 1 : load;
+                float release = progress < Release && wave > 0 ? 1 - load
+                    : Mathf.SmoothStep(0, 1, Mathf.InverseLerp(Release, 1, progress));
+                Model.Pose(skillIndex, hold, release, wave, slash: rushSlash);
+                return;
+            }
             if (progress < Release)
             {
                 CastPose start = wave > 0 ? castMotion.Contact : prepareTime > 0 ? castMotion.Ready : default;
@@ -788,7 +815,7 @@ namespace SlashDemo
             phase = Phase.Windup;
             age = 0;
             body.linearVelocity = Vector2.zero;
-            walk.ResetWalk();
+            walk?.ResetWalk();
             actor.SetPose(Vector2.zero, 0, 0);
             origin = body.position;
             AimAttack();
@@ -833,8 +860,9 @@ namespace SlashDemo
                 if (Navigation.Walkable(cutOff)) target = cutOff;
             }
             Vector2 delta = target - origin;
-            if (Mathf.Abs(delta.x) > .1f) skin.flipX = delta.x < 0;
             aim = delta.sqrMagnitude > .001f ? delta.normalized : Vector2.right;
+            if (Model != null) Model.Face(aim);
+            else if (Mathf.Abs(delta.x) > .1f) skin.flipX = delta.x < 0;
         }
 
         void Place(Zone zone, out Vector2 center, out Vector2 direction)
@@ -1228,6 +1256,7 @@ namespace SlashDemo
             SealSlowRemaining = 0;
             if (body != null) body.linearVelocity = Vector2.zero;
             previousGround = transform.position;
+            Model?.Reset();
             if (walk != null)
             {
                 walk.ResetWalk();
@@ -1241,6 +1270,7 @@ namespace SlashDemo
         void OnDisable() { Stop(); }
         void OnDestroy()
         {
+            Model?.Dispose();
             skillEffects?.Dispose();
             groundField?.Dispose();
             if (art != null) Destroy(art);

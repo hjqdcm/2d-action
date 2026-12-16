@@ -12,6 +12,8 @@ namespace SlashDemo
         float nextTarget;
         int lastCount = -1;
         bool openSpace = true;
+        readonly Vector2[] candidates = new Vector2[12];
+        readonly bool[] walkable = new bool[12];
         public Vector2 ApproachPoint => target;
 
         public void Initialize(SlashArena world, SlashEnemy owner, BearDemon nav)
@@ -19,22 +21,25 @@ namespace SlashDemo
 
         bool Ally(SlashEnemy other)
             => other != null && other != self && other.rockBear && other.Alive && other.gameObject.activeInHierarchy;
-        static Vector2 Position(SlashEnemy other) => other.GetComponent<Rigidbody2D>().position;
 
         public bool HasRoom(Vector2 from)
         {
-            foreach(var other in arena.Enemies)
-                if(Ally(other) && Vector2.Distance(from,Position(other)) < self.Radius+other.Radius+(openSpace?.65f:.20f)) return false;
+            for(int i=0;i<arena.Enemies.Count;i++)
+            {
+                var other=arena.Enemies[i];
+                if(Ally(other) && Vector2.Distance(from,other.BodyPosition) < self.Radius+other.Radius+(openSpace?.65f:.20f)) return false;
+            }
             return true;
         }
 
         Vector2 Separation(Vector2 from)
         {
             Vector2 result=Vector2.zero;
-            foreach(var other in arena.Enemies)
+            for(int i=0;i<arena.Enemies.Count;i++)
             {
+                var other=arena.Enemies[i];
                 if(!Ally(other)) continue;
-                Vector2 away=from-Position(other);
+                Vector2 away=from-other.BodyPosition;
                 float distance=away.magnitude;
                 float gap=self.Radius+other.Radius+(openSpace?.95f:.35f);
                 if(distance>=gap) continue;
@@ -48,19 +53,26 @@ namespace SlashDemo
         {
             float preferred=150+navigation.FormationSlot*120;
             openSpace=true;
-            for(int sample=0;sample<12;sample++)
-                if(!navigation.Walkable(player+DemoArt.Direction(preferred+sample*30)*radius)) openSpace=false;
+            for(int sample=0;sample<candidates.Length;sample++)
+            {
+                candidates[sample]=player+DemoArt.Direction(preferred+sample*30)*radius;
+                walkable[sample]=navigation.Walkable(candidates[sample]);
+                if(!walkable[sample]) openSpace=false;
+            }
             Vector2 best=player;
             float bestScore=float.PositiveInfinity;
             // Choose a nearby valid sector when the preferred one lies outside the path.
-            for(int sample=0;sample<12;sample++)
+            for(int sample=0;sample<candidates.Length;sample++)
             {
                 float angle=preferred+sample*30;
-                Vector2 candidate=player+DemoArt.Direction(angle)*radius;
-                if(!navigation.Walkable(candidate)) continue;
+                if(!walkable[sample]) continue;
+                Vector2 candidate=candidates[sample];
                 float score=Mathf.Abs(Mathf.DeltaAngle(preferred,angle))/90;
-                foreach(var other in arena.Enemies)
-                    if(Ally(other)) score+=Mathf.Max(0,self.Radius+other.Radius+(openSpace?.9f:.35f)-Vector2.Distance(candidate,Position(other)))*2;
+                for(int i=0;i<arena.Enemies.Count;i++)
+                {
+                    var other=arena.Enemies[i];
+                    if(Ally(other)) score+=Mathf.Max(0,self.Radius+other.Radius+(openSpace?.9f:.35f)-Vector2.Distance(candidate,other.BodyPosition))*2;
+                }
                 if(score<bestScore) { bestScore=score; best=candidate; }
             }
             // The existing pathfinder handles very narrow passages with no usable sector.
@@ -71,7 +83,7 @@ namespace SlashDemo
         {
             if(self.EffectiveMoveSpeed<=0) return Vector2.zero;
             int count=0;
-            foreach(var other in arena.Enemies) if(Ally(other)) count++;
+            for(int i=0;i<arena.Enemies.Count;i++) if(Ally(arena.Enemies[i])) count++;
             if(count==0)
                 return Vector2.Distance(from,player)>self.attackRange*.9f
                     ? navigation.ChaseDirection(from,player)*self.EffectiveMoveSpeed : Vector2.zero;

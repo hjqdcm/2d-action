@@ -14,12 +14,14 @@ namespace SlashDemo
         SortingGroup sortingGroup;
         SlashEnemy enemy;
         Transform healthBack, healthFill;
+        SpriteRenderer backSprite, fillSprite;
         Vector2 poseOffset;
         float bob, lean, hudLift;
         bool dummy, hasPassive;
         float PassiveLabelLift => hasPassive ? .38f : 0;
         float deathProgress;
         public float CreatureHeight { get; set; }
+        internal Vector3 CreatureOrigin => transform.position + (Vector3)poseOffset + view.Up * hudLift;
         public float ShadowScale { get; set; } = 1;
         public Transform GroundWarning => groundWarning;
         internal Vector3 HealthBarLowerLeft => healthBack.TransformPoint(new Vector3(-.5f, -.5f, 0));
@@ -70,6 +72,10 @@ namespace SlashDemo
                 uiGroup.sortingOrder = 30000;
                 healthBack.SetParent(ui, false);
                 healthFill.SetParent(ui, false);
+                backSprite = healthBack.GetComponent<SpriteRenderer>();
+                fillSprite = healthFill.GetComponent<SpriteRenderer>();
+                backSprite.sortingOrder = 60;
+                fillSprite.sortingOrder = 61;
             }
             Refresh();
         }
@@ -117,11 +123,9 @@ namespace SlashDemo
                 healthBack.localRotation = healthFill.localRotation = view.Rotation;
                 healthBack.localScale = new Vector3(0.84f * scale, 0.085f, 1);
                 healthFill.localScale = new Vector3(0.80f * scale * hp, 0.055f, 1);
-                healthBack.GetComponent<SpriteRenderer>().sortingOrder = 60;
-                healthFill.GetComponent<SpriteRenderer>().sortingOrder = 61;
                 bool visible = enemy == null || !Application.isPlaying || enemy.Alive;
-                healthBack.GetComponent<SpriteRenderer>().enabled = visible;
-                healthFill.GetComponent<SpriteRenderer>().enabled = visible;
+            if (backSprite.enabled != visible) backSprite.enabled = visible;
+            if (fillSprite.enabled != visible) fillSprite.enabled = visible;
             }
         }
 

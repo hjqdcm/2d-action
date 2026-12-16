@@ -10,9 +10,6 @@ namespace SlashDemo
         public const float RangeScale = 1.55f * 1.5f;
         public const int WildernessCount = 3;
         public int FormationSlot { get; private set; }
-        Sprite art;
-        SpriteRenderer skin;
-        SlashArena arena;
         WildernessNavigation navigation;
         const float Radius = 1.12f;
 
@@ -41,19 +38,12 @@ namespace SlashDemo
             body.bodyType = RigidbodyType2D.Kinematic;
             body.useFullKinematicContacts = true;
             var bear = go.AddComponent<BearDemon>();
-            bear.arena = arena;
             bear.navigation = go.AddComponent<WildernessNavigation>();
             bear.navigation.Initialize(map, body, Radius);
             var visual = new GameObject("Visual").transform;
             visual.SetParent(go.transform, false);
             DemoArt.Shape("Shadow", visual, "Disk", Vector2.zero, Vector2.one, new Color(0, 0, 0, 0.32f));
-            bear.art = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height),
-                new Vector2(0.5f, 0.08f), texture.height / Height, 0, SpriteMeshType.FullRect);
-            bear.skin = new GameObject("Rock bear skin").AddComponent<SpriteRenderer>();
-            bear.skin.transform.SetParent(visual, false);
-            bear.skin.sprite = bear.art;
-            bear.skin.sharedMaterial = DemoArt.Material;
-            go.AddComponent<BearWalkMesh>().Initialize(bear.skin, body, arena);
+            go.AddComponent<BearWalkMesh>().Initialize(WildernessCreature.Bear, arena.View, texture, arena);
             DemoArt.Shape("HealthBack", go.transform, "Square", Vector2.zero, Vector2.one, new Color(0.035f, 0.055f, 0.065f), 500);
             DemoArt.Shape("HealthFill", go.transform, "Square", Vector2.zero, Vector2.one, DemoArt.Red, 501);
             var warning = new GameObject("AttackWarning").transform;
@@ -80,23 +70,9 @@ namespace SlashDemo
             return enemy;
         }
 
-        void LateUpdate()
-        {
-            if (arena == null || arena.Paused || !GetComponent<SlashEnemy>().Alive) return;
-            if (arena.Player != null)
-            {
-                var combat = GetComponent<BearCombat>();
-                float dx = combat != null && combat.SkillLocked ? combat.LockedAim.x
-                    : arena.Player.transform.position.x - transform.position.x;
-                if (Mathf.Abs(dx) > 0.15f) skin.flipX = dx < 0;
-            }
-        }
-
         public Vector2 ChaseDirection(Vector2 from, Vector2 target) => navigation.ChaseDirection(from, target);
         public Vector2 ConstrainVelocity(Vector2 velocity, float dt) => navigation.ConstrainVelocity(velocity, dt);
         internal bool Clear(Vector2 a, Vector2 b) => navigation.Clear(a, b);
         internal bool Walkable(Vector2 p) => navigation.Walkable(p);
-
-        void OnDestroy() { if (art != null) Destroy(art); }
     }
 }

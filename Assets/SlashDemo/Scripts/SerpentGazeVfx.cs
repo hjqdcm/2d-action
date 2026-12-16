@@ -10,7 +10,7 @@ namespace SlashDemo
         const int Rings=20, Slices=48;
         SlashArena arena;
         SnakeAnimation animationMesh;
-        Transform source, root;
+        Transform root;
         Mesh fanMesh;
         MeshRenderer fanRenderer;
         Material fanMaterial;
@@ -29,7 +29,7 @@ namespace SlashDemo
 
         public void Initialize(SlashArena owner)
         {
-            arena=owner; animationMesh=GetComponent<SnakeAnimation>(); source=transform.Find("Visual/Jade snake skin");
+            arena=owner; animationMesh=GetComponent<SnakeAnimation>();
             root=new GameObject("Serpent petrifying gaze VFX").transform;
             root.SetParent(owner.View.GroundMarks,false);
             fanMesh=new Mesh { name="Serpent gaze curved cone",hideFlags=HideFlags.DontSave };
@@ -51,7 +51,7 @@ namespace SlashDemo
             Hide();
         }
 
-        Vector3 Mouth() => source.TransformPoint(animationMesh.PartPoint(1,.725f,.725f));
+        Vector3 Mouth() => animationMesh.MouthPosition;
 
         public void Gather(float progress,Vector2 aim,float reach)
         {
